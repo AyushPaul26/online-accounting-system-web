@@ -125,7 +125,7 @@ setupDashboardFilters();
 $("dashboard-month").addEventListener("change",loadDashboard); $("dashboard-year").addEventListener("change",loadDashboard);
 $("quick-income").addEventListener("click",()=>{openForm();$("type").value="income";setCategories();$("dialog-title").textContent="Yeni gelir ekle";});
 $("quick-expense").addEventListener("click",()=>{openForm();$("type").value="expense";setCategories();$("dialog-title").textContent="Yeni gider ekle";});
-$("quick-invoice").addEventListener("click",openInvoiceDialog);
+$("quick-invoice").addEventListener("click",()=>{location.hash="invoices";});
 $("dashboard-pdf-button").addEventListener("click",downloadDashboardPdf);
 if(!location.hash)history.replaceState(null,"",`${location.pathname}${location.search}#dashboard`);
 renderRoute();

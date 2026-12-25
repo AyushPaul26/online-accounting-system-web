@@ -30,6 +30,10 @@ class FrontendWiringTests(unittest.TestCase):
 
     def test_new_invoice_buttons_do_not_pass_click_event_as_invoice(self):
         self.assertIn('addEventListener("click",()=>openInvoiceDialog())', APP_JS)
+        self.assertNotIn('addEventListener("click",openInvoiceDialog)', APP_JS)
+
+    def test_dashboard_invoice_button_navigates_to_invoices(self):
+        self.assertIn('$("quick-invoice").addEventListener("click",()=>{location.hash="invoices";})', APP_JS)
 
     def test_dashboard_charts_use_chartjs(self):
         for canvas_id in ("monthly-chart", "net-chart", "category-chart"):
