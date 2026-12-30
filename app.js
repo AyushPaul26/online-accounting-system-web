@@ -210,8 +210,8 @@ function invoiceDisplayStatusLabel(invoice){return invoice.is_overdue?"Gecikmiş
 function renderInvoices(){
  const statusFilter=$("invoice-status-filter").value, dueFrom=$("invoice-due-from").value, dueTo=$("invoice-due-to").value;
  const visible=invoices.filter(invoice=>{
-  const status=invoiceDisplayStatus(invoice);
-  return(!statusFilter||status===statusFilter)&&(!dueFrom||invoice.due_date>=dueFrom)&&(!dueTo||invoice.due_date<=dueTo);
+  const matchesStatus=!statusFilter||(statusFilter==="overdue"?invoice.is_overdue:invoice.status===statusFilter);
+  return matchesStatus&&(!dueFrom||invoice.due_date>=dueFrom)&&(!dueTo||invoice.due_date<=dueTo);
  });
  $("invoice-count").textContent=visible.length; $("invoice-record-info").textContent=`${visible.length} / ${invoices.length} fatura görüntüleniyor`;
  $("invoice-rows").replaceChildren();

@@ -64,5 +64,9 @@ class FrontendWiringTests(unittest.TestCase):
                 self.assertIn(refresh, source)
 
 
+    def test_invoice_status_filter_uses_the_same_rule_as_the_api(self):
+        self.assertIn('statusFilter==="overdue"?invoice.is_overdue:invoice.status===statusFilter', APP_JS)
+
+
 if __name__ == "__main__":
     unittest.main()
