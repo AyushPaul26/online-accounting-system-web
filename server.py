@@ -16,7 +16,7 @@ import time
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from database.init_db import migrate_schema
+from database.init_db import DEMO_PASSWORD, migrate_schema
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -90,6 +90,7 @@ load_dotenv()
 app = Flask(__name__, static_folder=None)
 app.secret_key = load_secret_key()
 app.config.update(
+    HTTPS_MODE=os.environ.get("HESAP_HTTPS", "0") == "1",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("HESAP_HTTPS", "0") == "1",
@@ -496,6 +497,8 @@ def login():
         ).fetchone()
     if not user or not check_password(user["password_hash"], password):
         return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
+    if app.config["HTTPS_MODE"] and password == DEMO_PASSWORD:
+        return jsonify(error="Varsayılan şifreli demo hesabı üretim modunda kullanılamaz."), 403
     start_session(user)
     return jsonify(username=user["username"])
 

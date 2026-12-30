@@ -1,4 +1,4 @@
-"""Create the local SQLite database and starter business/category records."""
+"""Create the local SQLite database schema (no accounts or records)."""
 
 import re
 import sqlite3
@@ -10,6 +10,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DB_PATH = HERE / "hesap.db"
 SCHEMA_PATH = HERE / "schema.sql"
+
+# Herkesin bildiği demo hesabı: yalnızca seed_demo.py oluşturur, HESAP_HTTPS=1 iken giriş yapamaz.
+DEMO_USERNAME = "user"
+DEMO_PASSWORD = "user"
 
 
 def hash_password(password: str) -> str:
@@ -71,37 +75,12 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
 
 
 def initialize() -> None:
+    """Create or upgrade the schema; existing accounts and records are kept."""
     connection = sqlite3.connect(DB_PATH)
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         migrate_schema(connection)
-        connection.execute(
-            "INSERT INTO businesses (name) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM businesses)",
-            ("Atölye İşletmem",),
-        )
-        business_id = connection.execute(
-            "SELECT id FROM businesses ORDER BY id LIMIT 1"
-        ).fetchone()[0]
-        connection.execute(
-            "INSERT OR IGNORE INTO users (username, password_hash, business_id) VALUES (?, ?, ?)",
-            ("user", hash_password("user"), business_id),
-        )
-        starter_categories = [
-            ("Hizmet geliri", "income"),
-            ("Ürün satışı", "income"),
-            ("Diğer gelirler", "income"),
-            ("Kira", "expense"),
-            ("Faturalar", "expense"),
-            ("Ulaşım", "expense"),
-            ("Ekipman", "expense"),
-            ("Personel", "expense"),
-            ("Diğer giderler", "expense"),
-        ]
-        connection.executemany(
-            "INSERT OR IGNORE INTO categories (business_id, name, type) VALUES (?, ?, ?)",
-            [(business_id, name, kind) for name, kind in starter_categories],
-        )
         connection.commit()
     finally:
         connection.close()

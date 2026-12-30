@@ -1,5 +1,6 @@
 """Automated security tests for Rate Limiting, Session Cookie Flags, and HTTP Security Headers."""
 
+import contextlib
 import csv
 import io
 import os
@@ -14,6 +15,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from database import init_db
 from database.init_db import hash_password, migrate_schema
 import server
 
@@ -360,6 +362,68 @@ class AuthRateLimitTests(unittest.TestCase):
         codes = [client.post("/api/auth/register", json={"username": f"yeni_{n}", "password": "guclu_sifre_1"}).status_code
                  for n in range(server.AUTH_RATE_LIMIT_MAX_ATTEMPTS + 1)]
         self.assertEqual(codes, [201] * server.AUTH_RATE_LIMIT_MAX_ATTEMPTS + [429])
+
+
+class DefaultAccountTests(unittest.TestCase):
+    """Bilinen şifreli demo hesabı kurulumla gelmemeli ve üretimde kullanılamamalı (#52)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.db_path = Path(self.tmp.name) / "hesap.db"
+        server.DB_PATH = self.db_path
+        server.app.config["TESTING"] = True
+        server.clear_rate_limits()
+
+    def tearDown(self):
+        server.clear_rate_limits()
+        self.tmp.cleanup()
+
+    def initialize(self):
+        with patch.object(init_db, "DB_PATH", self.db_path), contextlib.redirect_stdout(io.StringIO()):
+            init_db.initialize()
+
+    def execute(self, sql, params=()):
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            rows = conn.execute(sql, params).fetchall()
+            conn.commit()
+            return rows
+
+    def login(self, username, password):
+        return server.app.test_client().post("/api/auth/login", json={"username": username, "password": password})
+
+    def test_init_db_creates_only_the_schema(self):
+        self.initialize()
+        for table in ("businesses", "users", "categories"):
+            with self.subTest(table):
+                self.assertEqual(self.execute(f"SELECT COUNT(*) FROM {table}"), [(0,)])
+        self.assertEqual(self.login("user", "user").status_code, 401)
+        res = server.app.test_client().post(
+            "/api/auth/register", json={"username": "ilk_hesap", "password": "guclu_sifre_1"})
+        self.assertEqual(res.status_code, 201)
+
+    def test_init_db_keeps_existing_accounts(self):
+        self.initialize()
+        self.execute("INSERT INTO businesses (id, name) VALUES (1, 'Atölye İşletmem')")
+        self.execute("INSERT INTO users (username, password_hash, business_id) VALUES ('user', ?, 1)",
+                     (hash_password("user"),))
+        before = self.execute("SELECT * FROM users")
+        self.initialize()
+        self.assertEqual(self.execute("SELECT * FROM users"), before)
+
+    def test_known_default_password_is_blocked_only_in_production(self):
+        self.initialize()
+        for number, (name, password) in enumerate((("user", "user"), ("gercek", "guclu_sifre_1")), start=1):
+            self.execute("INSERT INTO businesses (id, name) VALUES (?, ?)", (number, name))
+            self.execute("INSERT INTO users (username, password_hash, business_id) VALUES (?, ?, ?)",
+                         (name, hash_password(password), number))
+        self.assertEqual(self.login("user", "user").status_code, 200)
+        with patch.dict(server.app.config, HTTPS_MODE=True):
+            blocked = self.login("user", "user")
+            self.assertEqual(blocked.status_code, 403)
+            self.assertIn("üretim", blocked.get_json()["error"])
+            self.assertNotIn("Set-Cookie", blocked.headers)
+            self.assertEqual(self.login("user", "yanlis").status_code, 401)
+            self.assertEqual(self.login("gercek", "guclu_sifre_1").status_code, 200)
 
 
 if __name__ == "__main__":

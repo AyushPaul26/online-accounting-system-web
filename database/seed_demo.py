@@ -10,7 +10,9 @@ ROOT_DIR = HERE.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from database.init_db import DB_PATH, SCHEMA_PATH, hash_password, migrate_schema
+from database.init_db import (
+    DB_PATH, DEMO_PASSWORD, DEMO_USERNAME, SCHEMA_PATH, hash_password, migrate_schema,
+)
 
 
 STARTER_CATEGORIES = [
@@ -38,7 +40,7 @@ def ensure_base_setup(connection: sqlite3.Connection) -> int:
     business_id = connection.execute("SELECT id FROM businesses ORDER BY id LIMIT 1").fetchone()[0]
     connection.execute(
         "INSERT OR IGNORE INTO users (username, password_hash, business_id) VALUES (?, ?, ?)",
-        ("user", hash_password("user"), business_id),
+        (DEMO_USERNAME, hash_password(DEMO_PASSWORD), business_id),
     )
     connection.executemany(
         "INSERT OR IGNORE INTO categories (business_id, name, type) VALUES (?, ?, ?)",
@@ -276,5 +278,5 @@ if __name__ == "__main__":
         f"  - Faturalar  : {stats['invoices']}\n"
         f"  - Tahsilatlar: {stats['payments']}\n"
         f"  - İşlemler   : {stats['transactions']}\n"
-        f"Giriş bilgileri -> Kullanıcı adı: user | Şifre: user"
+        f"Giriş bilgileri -> Kullanıcı adı: {DEMO_USERNAME} | Şifre: {DEMO_PASSWORD}"
     )

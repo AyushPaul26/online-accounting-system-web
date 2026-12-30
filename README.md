@@ -40,7 +40,9 @@ python database/init_db.py
 python server.py
 ```
 
-Sunum veya geliştirme ortamında tüm tabloları ve 12 aylık örnek verileri doldurmak için:
+`init_db.py` yalnızca tabloları kurar; hesap oluşturmaz. Giriş ekranındaki **Hesap oluştur** seçeneğiyle kendi hesabınızı açın.
+
+Sunum veya geliştirme ortamında demo hesabını ve 12 aylık örnek verileri yüklemek için:
 
 ```powershell
 python database/seed_demo.py
@@ -55,7 +57,7 @@ Sunucu, proje klasöründeki `.env` dosyasını (varsa) açılışta otomatik ok
 | Değişken | Açıklama |
 | --- | --- |
 | `HESAP_SECRET_KEY` | Oturum çerezlerini imzalayan gizli anahtar. Üretimde zorunludur. |
-| `HESAP_HTTPS` | `1` ise üretim modu: `Secure` çerez, hata ayıklayıcı kapalı ve `HESAP_SECRET_KEY` zorunlu. |
+| `HESAP_HTTPS` | `1` ise üretim modu: `Secure` çerez, hata ayıklayıcı kapalı, demo hesabıyla giriş engelli ve `HESAP_SECRET_KEY` zorunlu. |
 | `HESAP_PROXY_COUNT` | Uygulamanın önündeki güvenilen ters proxy sayısı. Varsayılan `0`: `X-Forwarded-For` başlığı yok sayılır. |
 
 `HESAP_SECRET_KEY` tanımlı değilse (yalnızca geliştirme) sunucu rastgele bir anahtar üretir ve `database/.secret_key` dosyasına kaydeder; böylece sunucu yeniden başladığında oturumlar düşmez. Kodda sabit bir varsayılan anahtar yoktur. Rastgele anahtar üretmek için: `python -c "import secrets; print(secrets.token_hex(32))"`
@@ -76,10 +78,12 @@ python -m unittest discover tests -v
 
 ## Hesaplar
 
-İlk veritabanı kurulumu ve demo veri scripti bir geliştirme hesabı oluşturur:
+Kurulum hazır hesap açmaz. Yalnızca demo veri scripti (`database/seed_demo.py`) bir geliştirme hesabı oluşturur:
 
 - Kullanıcı adı: `user`
 - Şifre: `user`
+
+Bu şifre herkesçe bilinir; bu yüzden `HESAP_HTTPS=1` iken bu hesapla giriş engellenir. Eski sürümün `init_db.py` ile açtığı `user` hesabı silinmez, ama aynı kural ona da uygulanır. Uygulamada şifre değiştirme ekranı olmadığından, gerçek kayıtlarınız için kendi hesabınızı açın.
 
 Giriş ekranındaki **Hesap oluştur** seçeneğiyle yeni hesap açılabilir. Kullanıcı adı 3–40 karakter uzunluğunda olmalı ve İngilizce harf, sayı ya da alt çizgi içermelidir. Yeni hesap şifresi en az 8 karakter olmalıdır.
 
@@ -88,7 +92,7 @@ Giriş ekranındaki **Hesap oluştur** seçeneğiyle yeni hesap açılabilir. Ku
 ```text
 online-accounting-system-web/
 ├── database/
-│   ├── init_db.py           # SQLite veritabanını ve başlangıç kayıtlarını hazırlar
+│   ├── init_db.py           # SQLite tablolarını kurar ve günceller (hesap oluşturmaz)
 │   ├── seed_demo.py         # Sunum ve test için 12 aylık örnek veri yükleyici
 │   └── schema.sql           # İlişkisel tablo tanımları (8 tablo)
 ├── docs/
