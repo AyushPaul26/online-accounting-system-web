@@ -93,7 +93,7 @@ erDiagram
 
 - **Temel Adres (Base URL):** `http://127.0.0.1:5500`
 - **Veri Biçimi:** İstek ve yanıt gövdeleri `Content-Type: application/json` biçimindedir.
-- **Kimlik Doğrulama:** `/api/auth/*` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. hesap silinmişse) oturum temizlenir ve `401 Unauthorized` döner:
+- **Kimlik Doğrulama:** `register`, `login` ve `logout` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. hesap silinmişse veya şifre başka bir oturumdan değiştirilmişse) oturum temizlenir ve `401 Unauthorized` döner:
   ```json
   { "error": "Oturum açmanız gerekiyor." }
   ```
@@ -120,6 +120,7 @@ Yeni kullanıcı ve işletme hesabı oluşturur, varsayılan gelir/gider kategor
     "message": "Kayıt başarılı. Hesabınız açılıyor…"
   }
   ```
+- **Şifre Kuralı:** 8–128 karakter; uymayan şifre `400` alır. Aynı kural şifre değiştirmede de geçerlidir.
 
 ### `POST /api/auth/login`
 Mevcut kullanıcı ile oturum açar.
@@ -127,6 +128,15 @@ Mevcut kullanıcı ile oturum açar.
 - **Başarılı Yanıt (`200 OK`):** `{"username": "user"}`
 - **Demo Hesabı (`403 Forbidden`):** `HESAP_HTTPS=1` iken varsayılan demo şifresiyle giriş engellenir.
 - **Çok Fazla Hatalı Deneme (`429 Too Many Requests`):** `Retry-After` başlığıyla döner.
+
+### `POST /api/auth/password`
+Oturumdaki kullanıcının şifresini değiştirir. İsteği yapan oturum açık kalır; kullanıcının diğer bütün oturumları kapanır ve sonraki isteklerinde `401` alır. Gövde yalnızca `Content-Type: application/json` ile kabul edilir.
+- **İstek Gövdesi:** `{"current_password": "eskisifre123", "new_password": "yenisifre456"}`
+- **Başarılı Yanıt (`200 OK`):** `{"message": "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı."}`
+- **Geçersiz İstek (`400 Bad Request`):** Gövde JSON nesnesi değilse, alanlardan biri eksikse veya metin değilse, yeni şifre kayıttaki şifre kuralına uymuyorsa ya da mevcut şifreyle aynıysa.
+- **Oturum Yok (`401 Unauthorized`):** `{"error": "Oturum açmanız gerekiyor."}`
+- **Mevcut Şifre Hatalı (`403 Forbidden`):** `{"error": "Mevcut şifre hatalı."}`. Hiçbir şey değişmez. Aynı anda gelen iki değiştirme isteğinden yalnızca biri başarılı olur, diğeri de bu yanıtı alır.
+- **Çok Fazla Hatalı Deneme (`429 Too Many Requests`):** `Retry-After` başlığıyla döner. Hesap başına dakikada 10 hatalı mevcut şifre denemesine izin verilir; istek hangi adresten veya oturumdan gelirse gelsin aynı sayaç kullanılır. Diğer yanıtlar sayılmaz.
 
 ### `POST /api/auth/logout`
 Aktif oturumu sonlandırır.

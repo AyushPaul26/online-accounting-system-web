@@ -167,6 +167,9 @@ def clear_rate_limits():
 def _auth_limits():
     """Return the (counter key, limit) pairs that apply to the current request."""
     address = request.remote_addr or "127.0.0.1"
+    if request.endpoint == "change_password":
+        # Hesaba bağlıdır: çalınmış bir oturum adres değiştirerek sınırı aşamaz.
+        return [(("change_password", session["user_id"]), AUTH_RATE_LIMIT_MAX_ATTEMPTS)]
     if request.endpoint != "login":
         return [((request.endpoint, address), AUTH_RATE_LIMIT_MAX_ATTEMPTS)]
     data = request.get_json(silent=True)
@@ -178,11 +181,20 @@ def _auth_limits():
     ]
 
 
+def _is_failed_attempt(status):
+    """Whether a finished request stays in the count (``status`` is None if it raised)."""
+    if request.endpoint == "login":
+        return status is None or status >= 400
+    if request.endpoint == "change_password":
+        return status == 403  # yalnızca hatalı mevcut şifre
+    return True
+
+
 def rate_limit_auth(function):
     """Sliding-window brute-force protection for authentication endpoints.
 
     Every attempt is counted before it runs, so parallel guesses cannot slip
-    through; a successful login is then taken back out of the count.
+    through; requests that were not a failed guess are then taken back out.
     Registrations always count, because mass sign-ups are successful requests.
     """
     @wraps(function)
@@ -206,16 +218,20 @@ def rate_limit_auth(function):
             resp.status_code = 429
             resp.headers["Retry-After"] = str(AUTH_RATE_LIMIT_WINDOW_SECONDS)
             return resp
-        response = app.make_response(function(*args, **kwargs))
-        if request.endpoint == "login" and response.status_code < 400:
-            with _AUTH_LOCK:
-                for key, _ in limits:
-                    history = _AUTH_ATTEMPTS.get(key, [])
-                    if now in history:
-                        history.remove(now)
-                    if not history:
-                        _AUTH_ATTEMPTS.pop(key, None)
-        return response
+        status = None
+        try:
+            response = app.make_response(function(*args, **kwargs))
+            status = response.status_code
+            return response
+        finally:
+            if not _is_failed_attempt(status):
+                with _AUTH_LOCK:
+                    for key, _ in limits:
+                        history = _AUTH_ATTEMPTS.get(key, [])
+                        if now in history:
+                            history.remove(now)
+                        if not history:
+                            _AUTH_ATTEMPTS.pop(key, None)
     return wrapped
 
 
@@ -291,6 +307,19 @@ def hash_password(password):
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 260_000).hex()
     return f"pbkdf2_sha256$260000${salt}${digest}"
+
+
+def password_rule_error(password):
+    """Message for a password that breaks the rules for new passwords, else None."""
+    if len(password) < 8:
+        return "Şifre en az 8 karakter olmalıdır."
+    if len(password) > 128:
+        return "Şifre en fazla 128 karakter olabilir."
+    try:
+        password.encode()
+    except UnicodeEncodeError:
+        return "Şifre geçersiz bir karakter içeriyor."
+    return None
 
 
 def search_key(text):
@@ -616,8 +645,9 @@ def register():
     username, password = username.strip(), password
     if not re.fullmatch(r"[A-Za-z0-9_]{3,40}", username):
         return jsonify(error="Kullanıcı adı 3–40 karakter olmalı; İngilizce harf, sayı veya _ kullanın."), 400
-    if len(password) < 8 or len(password) > 128:
-        return jsonify(error="Şifre en az 8 karakter olmalıdır."), 400
+    rule_error = password_rule_error(password)
+    if rule_error:
+        return jsonify(error=rule_error), 400
     try:
         with db() as connection:
             cursor = connection.execute("INSERT INTO businesses (name) VALUES (?)", (f"{username} işletmesi",))
@@ -635,6 +665,44 @@ def register():
         return jsonify(error="Bu kullanıcı adı zaten kullanılıyor."), 409
     start_session(user)
     return jsonify(username=username, message="Kayıt başarılı. Hesabınız açılıyor…"), 201
+
+
+@app.post("/api/auth/password")
+@login_required
+@rate_limit_auth
+def change_password():
+    """Change the password and close every other session of this user."""
+    data = request.get_json(silent=True)  # yalnızca application/json; HTML formu kabul edilmez
+    if not isinstance(data, dict):
+        return jsonify(error="İstek gövdesi geçersiz."), 400
+    current, new = data.get("current_password"), data.get("new_password")
+    if not isinstance(current, str) or not isinstance(new, str):
+        return jsonify(error="Mevcut şifre ve yeni şifre gerekli."), 400
+    rule_error = password_rule_error(new)
+    if rule_error:
+        return jsonify(error=rule_error), 400
+    if new == current:
+        return jsonify(error="Yeni şifre mevcut şifreden farklı olmalıdır."), 400
+    owner = (session["user_id"], session["business_id"])
+    with db() as connection:
+        user = connection.execute(
+            "SELECT password_hash FROM users WHERE id = ? AND business_id = ?", owner
+        ).fetchone()
+    # Yavaş PBKDF2 hesapları bağlantı kapalıyken yapılır; yazma kilidi tutulmaz.
+    if not user or not check_password(user["password_hash"], current):
+        return jsonify(error="Mevcut şifre hatalı."), 403
+    new_hash, session_key = hash_password(new), secrets.token_hex(16)
+    with db() as connection:
+        # Eski hash koşulu: bu arada şifre değiştiyse doğrulanan şifre artık geçerli değildir.
+        changed = connection.execute(
+            "UPDATE users SET password_hash = ?, session_key = ? "
+            "WHERE id = ? AND business_id = ? AND password_hash = ?",
+            (new_hash, session_key, *owner, user["password_hash"]),
+        ).rowcount
+    if not changed:
+        return jsonify(error="Mevcut şifre hatalı."), 403
+    session["session_key"] = session_key
+    return jsonify(message="Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.")
 
 
 @app.post("/api/auth/logout")
