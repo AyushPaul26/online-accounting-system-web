@@ -783,6 +783,7 @@ def import_local_records():
         return jsonify(error="Kayıt listesi geçersiz."), 400
     try:
         with db() as connection:
+            lock_for_write(connection)
             exists = connection.execute(
                 "SELECT 1 FROM transactions WHERE business_id=? LIMIT 1", (session["business_id"],)
             ).fetchone()
@@ -991,6 +992,7 @@ def create_invoice():
         customer_id, inv_num, issue_date, due_date, items, vat_rate = validate_invoice(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
+            lock_for_write(connection)
             # 1. Müşteri bu işletmeye mi ait?
             customer = connection.execute("""
                 SELECT id, name, email FROM customers WHERE id = ? AND business_id = ?

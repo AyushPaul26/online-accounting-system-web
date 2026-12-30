@@ -191,7 +191,7 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 - **Başarılı Yanıt (`201 Created`):** `{ "imported": 2 }`
 - **Hatalar:**
   - `400 Bad Request`: Gövde bir dizi değilse ya da herhangi bir kayıt geçersizse. İşlem bütündür: tek bir kayıt bile geçersizse hiçbir kayıt eklenmez.
-  - `409 Conflict`: İşletmenin veritabanında zaten işlem varsa; mevcut verinin üzerine yazılmaz.
+  - `409 Conflict`: İşletmenin veritabanında zaten işlem varsa; mevcut verinin üzerine yazılmaz. Aynı anda gelen içe aktarma isteklerinden yalnızca biri kabul edilir.
 
 ---
 
