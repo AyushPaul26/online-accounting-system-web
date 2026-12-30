@@ -180,6 +180,37 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertIn("paymentDate.min=invoice.issue_date; paymentDate.max=today();", APP_JS)
         self.assertIn("if(paymentDate<activePaymentInvoice.issue_date)", APP_JS)
 
+    def test_password_dialog_uses_password_manager_fields(self):
+        dialog = INDEX_HTML[INDEX_HTML.index('<dialog id="password-dialog"'):]
+        dialog = dialog[:dialog.index("</dialog>")]
+        self.assertRegex(dialog, r'<input id="password-username" type="text" autocomplete="username" readonly hidden>')
+        for field, autocomplete in (("current", "current-password"), ("new", "new-password"), ("repeat", "new-password")):
+            with self.subTest(field):
+                self.assertRegex(dialog, rf'<input id="password-{field}" type="password" autocomplete="{autocomplete}"')
+        self.assertRegex(dialog, r'<p id="password-form-error"[^>]*role="alert"')
+        # Alanların adı yoktur; form yanlışlıkla gönderilse bile şifre URL'ye yazılamaz.
+        self.assertNotIn(" name=", dialog)
+        topbar = INDEX_HTML[INDEX_HTML.index('<div class="topbar-actions">'):INDEX_HTML.index("</header>")]
+        self.assertRegex(topbar, r'id="password-button" aria-label="Şifre değiştir"')
+
+    def test_password_change_matches_the_api_contract(self):
+        source = APP_JS[APP_JS.index('$("password-form").addEventListener("submit"'):]
+        source = source[:source.index("\n});")]
+        self.assertIn('api("/api/auth/password",{method:"POST",body:JSON.stringify({current_password:current,new_password:next})})', source)
+        self.assertLess(source.index("if(button.disabled)return;"), source.index("/api/auth/password"))
+        self.assertLess(source.index("button.disabled=true;"), source.index("/api/auth/password"))
+        self.assertIn('failure.status===403?"password-current"', source)
+        self.assertIn("{ status: response.status }", APP_JS)
+
+    def test_password_fields_are_cleared_whenever_the_dialog_closes(self):
+        source = APP_JS[APP_JS.index('$("password-dialog").addEventListener("close"'):]
+        source = source[:source.index("\n});")]
+        for step in ('$("password-form").reset();', "setPasswordVisible(toggle,false)", '$("password-button").focus();'):
+            with self.subTest(step):
+                self.assertIn(step, source)
+        section = APP_JS[APP_JS.index("// Şifre değiştirme."):]
+        self.assertNotRegex(section, r"localStorage|sessionStorage|console\.")
+
 
 if __name__ == "__main__":
     unittest.main()

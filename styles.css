@@ -2238,7 +2238,7 @@ body.auth-page {
   font-size: 11px;
   line-height: 1.6;
 }
-.auth-card .field-hint {
+.field-hint {
   margin: 6px 0 0;
   font-size: 12px;
   color: var(--text-soft);
@@ -2251,7 +2251,7 @@ body.auth-page {
 }
 .password-toggle {
   position: absolute;
-  top: 8px;
+  top: 0;
   right: 0;
   bottom: 0;
   padding: 0 14px;
@@ -2263,6 +2263,24 @@ body.auth-page {
   font-weight: 600;
   cursor: pointer;
   border-radius: 0 7px 7px 0;
+}
+
+/* Dar ekranda üst çubuk tek satırda kalsın: şifre düğmesinin yalnızca simgesi, yolun yalnızca sayfa adı görünür */
+@media (max-width: 720px) {
+  .password-button-label {
+    display: none;
+  }
+  .topbar .logout-button {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 480px) {
+  .topbar {
+    padding: 0 12px;
+  }
+  .breadcrumbs span:not(#breadcrumb-current) {
+    display: none;
+  }
 }
 
 /* Hareket azaltma tercihi */

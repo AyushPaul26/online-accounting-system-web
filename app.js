@@ -32,7 +32,7 @@ themeButton.addEventListener("click", () => {
 async function api(path, options = {}) {
  const response = await fetch(path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } }).catch(error => { throw error.name === "AbortError" ? error : new Error("Sunucuya ulaşılamadı."); });
  if (response.status === 401) { location.href = "/giris"; throw new Error("Oturum süreniz doldu."); }
- if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error || "Sunucu isteği tamamlanamadı."); }
+ if (!response.ok) { const result = await response.json().catch(() => ({})); throw Object.assign(new Error(result.error || "Sunucu isteği tamamlanamadı."), { status: response.status }); }
  return response.status === 204 ? null : response.json();
 }
 // showModal() ile açılan pencere üst katmandadır ve dışındaki her şeyi etkisiz kılar. Bu yüzden bildirim en üstteki
@@ -86,6 +86,7 @@ async function loadProfile() {
  try {
   const me=await api("/api/auth/me"), name=(me.business_name||"İşletmem").trim()||"İşletmem";
   $("business-name").textContent=name; $("business-avatar").textContent=(Array.from(name)[0]||"İ").toLocaleUpperCase("tr-TR");
+  $("password-username").defaultValue=me.username; // şifre yöneticisi hesabı tanısın; reset() bu değeri silmez
  } catch (error) { $("business-name").textContent="İşletmem"; $("business-avatar").textContent="İ"; }
 }
 function legacyRecords() {
@@ -586,3 +587,35 @@ async function deleteInvoicePayment(invoice,payment){
   openInvoiceDetail(invoice.id);
  }catch(error){notify(error.message);}
 }
+
+// Şifre değiştirme. Pencere her kapandığında alanlar temizlenir ve şifreler yeniden gizlenir.
+let passwordVisit=0; // yanıt beklenirken pencere kapanırsa sonuç, sonradan açılan pencereye yazılmaz
+function setPasswordVisible(toggle,visible){
+ toggle.previousElementSibling.type=visible?"text":"password"; toggle.textContent=visible?"Gizle":"Göster";
+ toggle.setAttribute("aria-label",`${toggle.dataset.field} ${visible?"gizle":"göster"}`);
+}
+const passwordToggles=$("password-form").querySelectorAll(".password-toggle");
+passwordToggles.forEach(toggle=>toggle.addEventListener("click",()=>setPasswordVisible(toggle,toggle.previousElementSibling.type==="password")));
+function showPasswordError(message,focusId){$("password-form-error").textContent=message;$(focusId).focus();}
+$("password-button").addEventListener("click",()=>{$("password-dialog").showModal();$("password-current").focus();});
+for(const id of ["password-close-dialog","password-cancel-dialog"])$(id).addEventListener("click",()=>$("password-dialog").close());
+$("password-dialog").addEventListener("close",()=>{
+ passwordVisit++; $("password-form").reset(); $("password-form-error").textContent="";
+ passwordToggles.forEach(toggle=>setPasswordVisible(toggle,false)); $("password-button").focus();
+});
+$("password-form").addEventListener("submit",async event=>{
+ event.preventDefault(); const button=$("password-save-button"); if(button.disabled)return;
+ const current=$("password-current").value,next=$("password-new").value,visit=passwordVisit; $("password-form-error").textContent="";
+ if(!current){showPasswordError("Mevcut şifrenizi girin.","password-current");return;}
+ if([...next].length<8||next.length>128){showPasswordError("Yeni şifre 8-128 karakter olmalı.","password-new");return;}
+ if(next===current){showPasswordError("Yeni şifre mevcut şifreyle aynı olamaz.","password-new");return;}
+ if(next!==$("password-repeat").value){showPasswordError("Yeni şifreler eşleşmiyor.","password-repeat");return;}
+ let result,failure; button.disabled=true; button.textContent="Kaydediliyor…";
+ try{result=await api("/api/auth/password",{method:"POST",body:JSON.stringify({current_password:current,new_password:next})});}
+ catch(error){failure=error;}
+ finally{button.disabled=false;button.textContent="Şifreyi değiştir";}
+ const waiting=visit===passwordVisit&&$("password-dialog").open;
+ if(failure&&waiting){showPasswordError(failure.message,failure.status===403?"password-current":failure.status===400?"password-new":"password-save-button");return;}
+ if(waiting)$("password-dialog").close();
+ notify(failure?`Şifre değiştirilemedi: ${failure.message}`:result.message);
+});
