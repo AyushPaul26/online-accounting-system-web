@@ -15,6 +15,7 @@ import sqlite3
 import time
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
+from werkzeug.exceptions import HTTPException
 
 from database.init_db import migrate_schema
 
@@ -207,8 +208,35 @@ def lock_for_write(connection):
 @app.errorhandler(sqlite3.OperationalError)
 def handle_database_error(error):
     if "locked" not in str(error):
-        raise error
+        return handle_unexpected_error(error)
     return jsonify(error="Veritabanı şu anda meşgul. Lütfen birkaç saniye sonra tekrar deneyin."), 409
+
+
+API_ERROR_MESSAGES = {
+    404: "İstenen adres bulunamadı.",
+    405: "Bu adres için istek yöntemi desteklenmiyor.",
+    500: "Sunucuda beklenmeyen bir hata oluştu.",
+}
+
+
+@app.errorhandler(HTTPException)
+def handle_http_error(error):
+    """Keep Flask's own errors (404, 405, ...) in JSON for API clients."""
+    if not request.path.startswith("/api/"):
+        return error
+    response = error.get_response()
+    response.data = jsonify(error=API_ERROR_MESSAGES.get(error.code, "İstek işlenemedi.")).data
+    response.content_type = "application/json"
+    return response
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(error):
+    """Log the traceback and answer API clients with JSON, also in debug mode."""
+    if not request.path.startswith("/api/"):
+        raise error
+    app.logger.error("Beklenmeyen hata: %s %s", request.method, request.path, exc_info=error)
+    return jsonify(error=API_ERROR_MESSAGES[500]), 500
 
 
 def as_record(row):
@@ -424,7 +452,9 @@ def login_page():
 @app.post("/api/auth/login")
 @rate_limit_auth
 def login():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="İstek gövdesi geçersiz."), 400
     username = data.get("username", "")
     password = data.get("password", "")
     if not isinstance(username, str) or not isinstance(password, str):
@@ -446,7 +476,9 @@ def login():
 @app.post("/api/auth/register")
 @rate_limit_auth
 def register():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="İstek gövdesi geçersiz."), 400
     username, password = data.get("username", ""), data.get("password", "")
     if not isinstance(username, str) or not isinstance(password, str):
         return jsonify(error="Kullanıcı adı ve şifre gerekli."), 400
@@ -981,7 +1013,9 @@ def delete_invoice(invoice_id):
 @app.post("/api/invoices/<int:invoice_id>/payments")
 @login_required
 def create_invoice_payment(invoice_id):
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="İstek gövdesi geçersiz."), 400
     amount_cents = payload.get("amount_cents")
     payment_date = payload.get("payment_date")
 
