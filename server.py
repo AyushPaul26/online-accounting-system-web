@@ -1,6 +1,5 @@
 """Local Flask API for the Hesap income and expense screen."""
 
-from collections import defaultdict
 import csv
 from datetime import date
 from functools import wraps
@@ -11,9 +10,11 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import threading
 import time
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from database.init_db import migrate_schema
 
@@ -109,33 +110,87 @@ INVOICE_AMOUNTS_SQL = (
 )
 
 AUTH_RATE_LIMIT_MAX_ATTEMPTS = 10
+AUTH_RATE_LIMIT_MAX_PER_ADDRESS = 50  # bir adresin bütün kullanıcı adlarındaki toplam hatalı girişi
 AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
-_AUTH_ATTEMPTS = defaultdict(list)
+_AUTH_ATTEMPTS = {}
+_AUTH_LOCK = threading.Lock()
+
+
+def trusted_proxy_count(environ=None):
+    """Number of reverse proxies in front of the app (0: ignore X-Forwarded-For)."""
+    value = (os.environ if environ is None else environ).get("HESAP_PROXY_COUNT", "").strip() or "0"
+    if not re.fullmatch(r"[0-9]{1,2}", value):
+        raise RuntimeError("HESAP_PROXY_COUNT 0 veya daha büyük bir tam sayı olmalıdır.")
+    return int(value)
+
+
+def trust_proxies(count):
+    """Take the visitor address from the last ``count`` X-Forwarded-For entries."""
+    if count:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=count, x_proto=0, x_host=0)
+
+
+trust_proxies(trusted_proxy_count())
 
 
 def clear_rate_limits():
     """Clear in-memory rate-limit counters (used by tests)."""
-    _AUTH_ATTEMPTS.clear()
+    with _AUTH_LOCK:
+        _AUTH_ATTEMPTS.clear()
+
+
+def _auth_limits():
+    """Return the (counter key, limit) pairs that apply to the current request."""
+    address = request.remote_addr or "127.0.0.1"
+    if request.endpoint != "login":
+        return [((request.endpoint, address), AUTH_RATE_LIMIT_MAX_ATTEMPTS)]
+    data = request.get_json(silent=True)
+    username = data.get("username") if isinstance(data, dict) else None
+    username = username.strip().lower()[:40] if isinstance(username, str) else ""
+    return [
+        (("login", address, username), AUTH_RATE_LIMIT_MAX_ATTEMPTS),
+        (("login", address), AUTH_RATE_LIMIT_MAX_PER_ADDRESS),
+    ]
 
 
 def rate_limit_auth(function):
-    """Sliding-window brute-force protection for authentication endpoints."""
+    """Sliding-window brute-force protection for authentication endpoints.
+
+    Every attempt is counted before it runs, so parallel guesses cannot slip
+    through; a successful login is then taken back out of the count.
+    Registrations always count, because mass sign-ups are successful requests.
+    """
     @wraps(function)
     def wrapped(*args, **kwargs):
-        client_ip = request.remote_addr or "127.0.0.1"
-        key = f"{client_ip}:{request.endpoint}"
         now = time.monotonic()
         cutoff = now - AUTH_RATE_LIMIT_WINDOW_SECONDS
-        history = [ts for ts in _AUTH_ATTEMPTS[key] if ts > cutoff]
-        if len(history) >= AUTH_RATE_LIMIT_MAX_ATTEMPTS:
-            _AUTH_ATTEMPTS[key] = history
+        limits = _auth_limits()
+        with _AUTH_LOCK:
+            for key in list(_AUTH_ATTEMPTS):
+                recent = [ts for ts in _AUTH_ATTEMPTS[key] if ts > cutoff]
+                if recent:
+                    _AUTH_ATTEMPTS[key] = recent
+                else:
+                    del _AUTH_ATTEMPTS[key]
+            blocked = any(len(_AUTH_ATTEMPTS.get(key, ())) >= limit for key, limit in limits)
+            if not blocked:
+                for key, _ in limits:
+                    _AUTH_ATTEMPTS.setdefault(key, []).append(now)
+        if blocked:
             resp = jsonify(error="Çok fazla deneme yapıldı. Lütfen 1 dakika bekleyip tekrar deneyin.")
             resp.status_code = 429
             resp.headers["Retry-After"] = str(AUTH_RATE_LIMIT_WINDOW_SECONDS)
             return resp
-        history.append(now)
-        _AUTH_ATTEMPTS[key] = history
-        return function(*args, **kwargs)
+        response = app.make_response(function(*args, **kwargs))
+        if request.endpoint == "login" and response.status_code < 400:
+            with _AUTH_LOCK:
+                for key, _ in limits:
+                    history = _AUTH_ATTEMPTS.get(key, [])
+                    if now in history:
+                        history.remove(now)
+                    if not history:
+                        _AUTH_ATTEMPTS.pop(key, None)
+        return response
     return wrapped
 
 

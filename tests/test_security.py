@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -259,6 +260,106 @@ class CsvFormulaInjectionTests(unittest.TestCase):
         for text in ("", "Kira - Ocak", "1+1", "a=b"):
             with self.subTest(repr(text)):
                 self.assertEqual(server.csv_text(text), text)
+
+
+class AuthRateLimitTests(unittest.TestCase):
+    """Deneme sınırı yalnızca hatalı denemeleri saymalı ve ziyaretçileri ayırmalı (#51)."""
+
+    PASSWORD = "dogru_sifre_123"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        server.DB_PATH = Path(self.tmp.name) / "hesap.db"
+        conn = sqlite3.connect(server.DB_PATH)
+        conn.executescript((ROOT_DIR / "database" / "schema.sql").read_text(encoding="utf-8"))
+        for name in ("ayse", "mehmet"):
+            business_id = conn.execute("INSERT INTO businesses (name) VALUES (?)", (name,)).lastrowid
+            conn.execute(
+                "INSERT INTO users (username, password_hash, business_id) VALUES (?, ?, ?)",
+                (name, hash_password(self.PASSWORD), business_id),
+            )
+        conn.commit()
+        conn.close()
+        server.app.config["TESTING"] = True
+        server.clear_rate_limits()
+        self.wsgi_app = server.app.wsgi_app
+        # Burada şifre özeti değil sayaçlar sınanıyor; yavaş PBKDF2 adımı atlanır.
+        fast_check = patch.object(server, "check_password", lambda _hash, password: password == self.PASSWORD)
+        fast_check.start()
+        self.addCleanup(fast_check.stop)
+
+    def tearDown(self):
+        server.app.wsgi_app = self.wsgi_app
+        server.clear_rate_limits()
+        self.tmp.cleanup()
+
+    def login(self, username, password=None, forwarded=None):
+        headers = {"X-Forwarded-For": forwarded} if forwarded else {}
+        res = server.app.test_client().post(
+            "/api/auth/login", json={"username": username, "password": password or self.PASSWORD}, headers=headers)
+        return res.status_code
+
+    def fail_until_blocked(self, username, **kwargs):
+        codes = [self.login(username, "yanlis", **kwargs) for _ in range(server.AUTH_RATE_LIMIT_MAX_ATTEMPTS)]
+        self.assertEqual(set(codes), {401})
+        self.assertEqual(self.login(username, **kwargs), 429)
+
+    def test_successful_logins_are_not_counted(self):
+        codes = {self.login("ayse") for _ in range(server.AUTH_RATE_LIMIT_MAX_ATTEMPTS + 2)}
+        self.assertEqual(codes, {200})
+        self.assertEqual(server._AUTH_ATTEMPTS, {})
+
+    def test_success_does_not_erase_earlier_failures(self):
+        for _ in range(server.AUTH_RATE_LIMIT_MAX_ATTEMPTS - 1):
+            self.login("ayse", "yanlis")
+        self.assertEqual(self.login("ayse"), 200)
+        self.assertEqual(self.login("ayse", "yanlis"), 401)
+        self.assertEqual(self.login("ayse"), 429)
+
+    def test_failures_for_one_username_do_not_block_another(self):
+        self.fail_until_blocked("ayse")
+        self.assertEqual(self.login("AYSE "), 429, "büyük harf veya boşluk sınırı aşmamalı")
+        self.assertEqual(self.login("mehmet"), 200)
+
+    def test_trying_many_usernames_is_still_limited_per_address(self):
+        with patch.object(server, "AUTH_RATE_LIMIT_MAX_PER_ADDRESS", 5):
+            codes = [self.login(f"tahmin{n}", "yanlis") for n in range(6)]
+        self.assertEqual(codes, [401] * 5 + [429])
+
+    def test_visitors_behind_a_trusted_proxy_are_limited_separately(self):
+        server.trust_proxies(1)
+        self.fail_until_blocked("ayse", forwarded="198.51.100.1")
+        self.assertEqual(self.login("ayse", forwarded="198.51.100.2"), 200)
+        # İstemcinin kendi yazdığı ilk değer değil, proxy'nin eklediği son değer kullanılır
+        self.assertEqual(self.login("ayse", forwarded="203.0.113.9, 198.51.100.1"), 429)
+
+    def test_forwarded_header_is_ignored_by_default(self):
+        self.assertEqual(server.trusted_proxy_count({}), 0)
+        server.trust_proxies(0)
+        for number in range(server.AUTH_RATE_LIMIT_MAX_ATTEMPTS):
+            self.assertEqual(self.login("ayse", "yanlis", forwarded=f"198.51.100.{number}"), 401)
+        self.assertEqual(self.login("ayse", forwarded="198.51.100.200"), 429)
+
+    def test_proxy_count_is_validated(self):
+        self.assertEqual(server.trusted_proxy_count({"HESAP_PROXY_COUNT": " 2 "}), 2)
+        self.assertEqual(server.trusted_proxy_count({"HESAP_PROXY_COUNT": ""}), 0)
+        for bad in ("-1", "evet", "1.5"):
+            with self.subTest(bad), self.assertRaises(RuntimeError):
+                server.trusted_proxy_count({"HESAP_PROXY_COUNT": bad})
+
+    def test_expired_counters_are_removed(self):
+        with patch.object(server.time, "monotonic", return_value=1000.0):
+            self.login("ayse", "yanlis")
+        self.assertTrue(server._AUTH_ATTEMPTS)
+        with patch.object(server.time, "monotonic", return_value=1000.0 + server.AUTH_RATE_LIMIT_WINDOW_SECONDS + 1):
+            self.assertEqual(self.login("mehmet"), 200)
+        self.assertEqual(server._AUTH_ATTEMPTS, {})
+
+    def test_registrations_stay_limited_even_when_successful(self):
+        client = server.app.test_client()
+        codes = [client.post("/api/auth/register", json={"username": f"yeni_{n}", "password": "guclu_sifre_1"}).status_code
+                 for n in range(server.AUTH_RATE_LIMIT_MAX_ATTEMPTS + 1)]
+        self.assertEqual(codes, [201] * server.AUTH_RATE_LIMIT_MAX_ATTEMPTS + [429])
 
 
 if __name__ == "__main__":

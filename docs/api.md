@@ -124,6 +124,7 @@ Yeni kullanıcı ve işletme hesabı oluşturur, varsayılan gelir/gider kategor
 Mevcut kullanıcı ile oturum açar.
 - **İstek Gövdesi:** `{"username": "user", "password": "user"}`
 - **Başarılı Yanıt (`200 OK`):** `{"username": "user"}`
+- **Çok Fazla Hatalı Deneme (`429 Too Many Requests`):** `Retry-After` başlığıyla döner.
 
 ### `POST /api/auth/logout`
 Aktif oturumu sonlandırır.
