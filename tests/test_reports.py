@@ -23,11 +23,16 @@ class RecordingCanvas(server.canvas.Canvas):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.texts = []  # (sayfa, sol, y, sağ, metin)
+        self.boxes = []  # (sayfa, sol, alt, sağ, üst, metin)
+        self.rules = []  # (sayfa, y): yatay çizgiler
         RecordingCanvas.last = self
 
     def _record(self, left, y, text):
         width = self.stringWidth(text, self._fontname, self._fontsize)
         self.texts.append((self.getPageNumber(), left, y, left + width, text))
+        # DejaVu harfleri satır çizgisinin 0,24 altından İ, Ğ gibi harflerde 0,93 üstüne uzanır.
+        self.boxes.append((self.getPageNumber(), left, y - 0.24 * self._fontsize, left + width,
+                           y + 0.93 * self._fontsize, text))
         return width
 
     def drawString(self, x, y, text, *args, **kwargs):
@@ -37,6 +42,10 @@ class RecordingCanvas(server.canvas.Canvas):
     def drawRightString(self, x, y, text, *args, **kwargs):
         self._record(x - self.stringWidth(text, self._fontname, self._fontsize), y, text)
         super().drawRightString(x, y, text, *args, **kwargs)
+
+    def line(self, x1, y1, x2, y2):
+        self.rules.append((self.getPageNumber(), y1))
+        super().line(x1, y1, x2, y2)
 
     def on_page(self, page):
         return [t[4] for t in self.texts if t[0] == page]
@@ -276,11 +285,15 @@ class ReportsExportApiTestCase(unittest.TestCase):
                 self.assertIn("BİRİM FİYAT", on_page)
         self.assert_no_overlap(drawn)
 
+    EMPTY = {"address": "", "tax_office": "", "tax_number": ""}
+    PARTIES = {"seller": {"name": "Güneş Ticaret", **EMPTY},
+               "customer": {"name": "Müşteri", "email": "", "phone": "", **EMPTY}}
+
     def test_invoice_totals_stay_together_for_every_length(self):
         """Kalem sayısı ne olursa olsun toplamlar tek sayfada ve altbilginin üstünde kalmalı."""
         labels = ("ARA TOPLAM:", "KDV (%20):", "GENEL TOPLAM:", "TAHSİL EDİLEN:", "KALAN BAKİYE:")
         invoice = {
-            "invoice_number": "FTR-1", "customer_name": "Müşteri", "customer_email": "", "issue_date": "2026-11-01",
+            "invoice_number": "FTR-1", **self.PARTIES, "issue_date": "2026-11-01",
             "due_date": "2026-11-15", "status": "unpaid", "vat_rate": 20, "subtotal_cents": 9_999_999_999_999,
             "vat_cents": 2_000_000_000_000, "total_cents": 11_999_999_999_999, "paid_cents": 0,
             "remaining_cents": 11_999_999_999_999,
@@ -288,7 +301,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         item = {"description": "Hizmet", "quantity": 100_000, "unit_amount_cents": 99_999_999}
         for count in range(1, 75):
             with self.subTest(count=count), mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
-                server.generate_invoice_pdf("Güneş Ticaret", invoice, [item] * count, [])
+                server.generate_invoice_pdf({**invoice, "items": [item] * count})
                 drawn = RecordingCanvas.last
                 spots = [(t[0], t[2]) for t in drawn.texts if t[4] in labels]
                 self.assertEqual(len(spots), len(labels))
@@ -299,13 +312,13 @@ class ReportsExportApiTestCase(unittest.TestCase):
 
     def test_invoice_pdf_uses_turkish_amount_format(self):
         invoice = {
-            "invoice_number": "FTR-1", "customer_name": "Müşteri", "customer_email": "", "issue_date": "2026-11-01",
+            "invoice_number": "FTR-1", **self.PARTIES, "issue_date": "2026-11-01",
             "due_date": "2026-11-15", "status": "partially_paid", "vat_rate": 20, "subtotal_cents": 246900,
             "vat_cents": 49380, "total_cents": 296280, "paid_cents": 100000, "remaining_cents": 196280,
         }
         item = {"description": "Hizmet", "quantity": 2, "unit_amount_cents": 123450}
         with mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
-            server.generate_invoice_pdf("Güneş Ticaret", invoice, [item], [])
+            server.generate_invoice_pdf({**invoice, "items": [item]})
         amounts = [t[4] for t in RecordingCanvas.last.texts if t[4].endswith(" TL")]
         self.assertEqual(sorted(amounts), sorted([
             "1.234,50 TL", "2.469,00 TL", "2.469,00 TL", "493,80 TL", "2.962,80 TL", "1.000,00 TL", "1.962,80 TL",
@@ -325,6 +338,120 @@ class ReportsExportApiTestCase(unittest.TestCase):
         self.assertIn(solid, "".join(column))
         self.assertIn(customer, " ".join(t[4] for t in drawn.texts if t[1] == 50))
         self.assert_no_overlap(drawn)
+
+    def assert_clean_layout(self, drawn, has_items=True):
+        """No text touches another text, a horizontal rule or the page margins, also between lines."""
+        for index, (page, left, bottom, right, top, text) in enumerate(drawn.boxes):
+            self.assertGreaterEqual(left, 49.9, text)
+            self.assertLessEqual(right, 545.4, text)
+            self.assertGreaterEqual(bottom, 37, text)
+            self.assertLessEqual(top, 842 - 30, text)
+            if not text.startswith(("Hesap Ön Muhasebe Sistemi", "Sayfa ")):
+                self.assertGreater(bottom, 49, f"altbilgiye taşıyor: {text}")
+            for other in drawn.boxes[index + 1:]:
+                apart = (other[0] != page or other[1] >= right or other[3] <= left
+                         or other[2] >= top or other[4] <= bottom)
+                self.assertTrue(apart, (text, other[5]))
+            for rule_page, y in drawn.rules:
+                self.assertFalse(rule_page == page and bottom < y < top, (text, y))
+        for page in range(1, max(box[0] for box in drawn.boxes) + 1):
+            on_page = drawn.on_page(page)
+            if "AÇIKLAMA" in on_page and has_items:  # tablo başlığı sayfanın sonunda tek başına kalmamalı
+                self.assertTrue([t for t in drawn.texts if t[0] == page and t[1] == 60 and t[4] != "AÇIKLAMA"])
+
+    def draw_invoice(self, seller=(), customer=(), number="FTR-1", items=1):
+        invoice = {
+            "invoice_number": number, "seller": {**self.PARTIES["seller"], **dict(seller)},
+            "customer": {**self.PARTIES["customer"], **dict(customer)},
+            "issue_date": "2026-11-01", "due_date": "2026-11-15", "status": "partially_paid", "vat_rate": 20,
+            "subtotal_cents": 100, "vat_cents": 20, "total_cents": 120, "paid_cents": 50, "remaining_cents": 70,
+            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 100}] * items,
+        }
+        with mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
+            server.generate_invoice_pdf(invoice)
+        self.assert_clean_layout(RecordingCanvas.last, has_items=items > 0)
+        return RecordingCanvas.last
+
+    def test_invoice_pdf_shows_the_stored_parties(self):
+        self.login()
+        seller = {"name": "Örnek Atölye Ltd.", "address": "Deneme Sokak No: 1\nKadıköy / İstanbul",
+                  "tax_office": "Kadıköy", "tax_number": "1234567890"}
+        customer = {"name": "Şişli Örnek A.Ş.", "email": "bilgi@example.com", "phone": "0212 000 00 00",
+                    "address": "Hayali Cadde No: 2\nÇankaya / Ankara", "tax_office": "Çankaya", "tax_number": "11111111111"}
+        self.assertEqual(self.client.put("/api/business", json=seller).status_code, 200)
+        invoice = self.create_invoice("FTR-56").get_json()
+        body = {key: invoice[key] for key in ("customer_id", "invoice_number", "issue_date", "due_date", "items")}
+        self.client.put(f"/api/customers/{invoice['customer_id']}", json=customer)
+        self.client.put(f"/api/invoices/{invoice['id']}", json=body)
+        expected = [
+            "Örnek Atölye Ltd.", "Deneme Sokak No: 1", "Kadıköy / İstanbul", "Vergi Dairesi: Kadıköy", "VKN: 1234567890",
+            "MÜŞTERİ:", "Şişli Örnek A.Ş.", "Hayali Cadde No: 2", "Çankaya / Ankara", "Vergi Dairesi: Çankaya",
+            "T.C. Kimlik No: 11111111111", "bilgi@example.com", "Tel: 0212 000 00 00"]
+        for _ in range(2):
+            _, drawn = self.render_pdf(f"/api/reports/invoices/{invoice['id']}/pdf")
+            self.assertEqual([t[4] for t in drawn.texts if t[1] == 50][:len(expected)], expected)
+            self.assert_clean_layout(drawn)
+            self.client.put("/api/business", json={"name": "Yeni Ünvan"})
+            self.client.put(f"/api/customers/{invoice['customer_id']}", json={"name": "Yeni Müşteri"})
+        _, drawn = self.render_pdf("/api/reports/summary/pdf?year=2026&month=11")
+        self.assertIn("Yeni Ünvan", drawn.on_page(1))
+        self.assertIn("Yeni Müşteri", drawn.on_page(1))
+
+    def test_empty_details_have_no_label_and_keep_the_old_layout(self):
+        drawn = self.draw_invoice(customer={"email": "bilgi@example.com"})
+        self.assertFalse([t[4] for t in drawn.texts if t[4].startswith(("Vergi", "VKN", "T.C.", "Tel"))])
+        places = {t[4]: (t[1], round(842 - t[2])) for t in drawn.texts}
+        for text, place in {
+                "Güneş Ticaret": (50, 60), "Hesap — Ön Muhasebe ve Fatura Sistemi": (50, 75), "MÜŞTERİ:": (50, 110),
+                "Müşteri": (50, 125), "bilgi@example.com": (50, 140), "AÇIKLAMA": (60, 180)}.items():
+            self.assertEqual(places[text], place, text)
+        self.assertIn("GENEL TOPLAM:", self.draw_invoice(items=0).on_page(1))
+        for field, value, line in (("address", "Adres", "Adres"), ("tax_office", "Konak", "Vergi Dairesi: Konak"),
+                                   ("tax_number", "1234567890", "VKN: 1234567890")):
+            for party in ("seller", "customer"):
+                with self.subTest(field=field, party=party):
+                    texts = self.draw_invoice(**{party: {field: value}}).on_page(1)
+                    self.assertEqual([t for t in texts if t.startswith(("Adres", "Vergi", "VKN", "T.C."))], [line])
+
+    def test_long_details_are_complete_and_do_not_overlap(self):
+        """En uzun değerlerde de hiçbir metin kesilmemeli, sağdaki alanlara veya tabloya taşmamalı."""
+        words = "Güneşli Işık Çiğdem Öğütücü Şirketler İnşaat Taahhüt Ğ "
+        samples = {
+            "words": lambda length: (words * 8)[:length].strip(),
+            "wide": lambda length: "W" * length,
+            "accents": lambda length: "ŞĞİ" * (length // 3),
+            "narrow": lambda length: "i" * length,
+            "widest": lambda length: "\u1676" * length,
+            "badly packed": lambda length: " ".join(["W" * 16] * 20)[:length].strip(),
+        }
+        for label, sample in samples.items():
+            address = "\n".join([sample(59)] * 5)
+            for lines in (address, sample(300)):
+                party = {"name": sample(100), "address": lines, "tax_office": sample(60), "tax_number": "12345678901"}
+                customer = {**party, "email": "a" * 88 + "@example.com", "phone": sample(30)}
+                for number in ("FTR-1", sample(50)):
+                    for seller_is_long, customer_is_long in ((1, 1), (1, 0), (0, 1)):
+                        with self.subTest(label, lines=lines.count("\n"), number=number[:5],
+                                          seller=seller_is_long, customer=customer_is_long):
+                            drawn = self.draw_invoice(party if seller_is_long else (),
+                                                      customer if customer_is_long else (), number, items=60)
+                            text = "".join("".join(t[4] for t in drawn.texts if t[1] == 50).split())
+                            for value in ((party if seller_is_long else {}), (customer if customer_is_long else {})):
+                                for part in value.values():
+                                    self.assertIn("".join(part.split()), text)
+                            right = "".join("".join(t[4] for t in drawn.texts if t[0] == 1 and t[1] > 320).split())
+                            self.assertIn("".join(number.split()), right)
+                            self.assertNotIn("…", "".join(t[4] for t in drawn.texts if t[0] == 1))
+                            self.assertEqual(sum(t[4] == "Hizmet" for t in drawn.texts), 60)
+
+    def test_table_moves_to_a_new_page_when_the_details_fill_the_first(self):
+        """Adres uzadıkça tablo aşağı kayar; başlığı veya toplamlar sayfa altına taşmamalı."""
+        for seller_length in range(0, 301, 30):
+            for customer_length in range(0, 301, 30):
+                drawn = self.draw_invoice(
+                    {"name": "W" * 100, "address": "W" * seller_length, "tax_office": "W" * 60},
+                    {"name": "W" * 100, "address": "W" * customer_length, "tax_office": "W" * 60})
+                self.assertLessEqual(max(t[0] for t in drawn.texts), 2)
 
     def test_pdf_fonts_are_bundled_with_their_license(self):
         for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "LICENSE-dejavu.txt"):

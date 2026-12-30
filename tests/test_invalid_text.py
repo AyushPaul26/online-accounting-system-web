@@ -30,7 +30,8 @@ PASSWORD = "eski_sifre_123"
 TOO_BIG = 2**63  # SQLite tam sayıları 64 bittir
 
 TRANSACTION = {"type": "income", "description": "Satış", "category": "Hizmet geliri", "cents": 100, "date": "2026-01-01"}
-CUSTOMER = {"name": "Yeni müşteri", "email": "yeni@example.com", "phone": "555"}
+BILLING = {"address": "Deneme Sokak No: 1\nAnkara", "tax_office": "Çankaya", "tax_number": "1234567890"}
+CUSTOMER = {"name": "Yeni müşteri", "email": "yeni@example.com", "phone": "555", **BILLING}
 INVOICE = {
     "customer_id": 1, "invoice_number": "FTR-9", "issue_date": "2026-01-01", "due_date": "2026-01-31", "vat_rate": 20,
     "items": [{"description": "İlk", "quantity": 1, "unit_amount_cents": 100},
@@ -42,6 +43,7 @@ JSON_ENDPOINTS = {
     ("POST", "/api/transactions"): TRANSACTION,
     ("PUT", "/api/transactions/<int:transaction_id>"): TRANSACTION,
     ("POST", "/api/transactions/import"): [TRANSACTION, TRANSACTION],
+    ("PUT", "/api/business"): {"name": "Yeni işletme", **BILLING},
     ("POST", "/api/customers"): CUSTOMER,
     ("PUT", "/api/customers/<int:customer_id>"): CUSTOMER,
     ("POST", "/api/invoices"): INVOICE,

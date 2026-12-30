@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS businesses (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     currency TEXT NOT NULL DEFAULT 'TRY' CHECK (currency = 'TRY'),
+    address TEXT NOT NULL DEFAULT '',
+    tax_office TEXT NOT NULL DEFAULT '',
+    tax_number TEXT NOT NULL DEFAULT '', -- 10 hane: vergi no, 11 hane: T.C. kimlik no
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -57,6 +60,9 @@ CREATE TABLE IF NOT EXISTS customers (
     name TEXT NOT NULL CHECK (length(trim(name)) > 0),
     email TEXT,
     phone TEXT,
+    address TEXT NOT NULL DEFAULT '',
+    tax_office TEXT NOT NULL DEFAULT '',
+    tax_number TEXT NOT NULL DEFAULT '', -- 10 hane: vergi no, 11 hane: T.C. kimlik no
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (id, business_id)
 );
@@ -84,6 +90,22 @@ CREATE TABLE IF NOT EXISTS invoice_items (
     description TEXT NOT NULL CHECK (length(trim(description)) > 0),
     quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
     unit_amount_cents INTEGER NOT NULL CHECK (unit_amount_cents > 0)
+);
+
+-- Fatura kesildiği (veya son düzenlendiği) andaki satıcı ve müşteri bilgileri.
+-- Satırı olmayan eski faturalar güncel bilgileri gösterir.
+CREATE TABLE IF NOT EXISTS invoice_parties (
+    invoice_id INTEGER PRIMARY KEY REFERENCES invoices(id) ON DELETE CASCADE,
+    seller_name TEXT NOT NULL,
+    seller_address TEXT NOT NULL,
+    seller_tax_office TEXT NOT NULL,
+    seller_tax_number TEXT NOT NULL,
+    customer_name TEXT NOT NULL,
+    customer_email TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    customer_address TEXT NOT NULL,
+    customer_tax_office TEXT NOT NULL,
+    customer_tax_number TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS invoice_payments (

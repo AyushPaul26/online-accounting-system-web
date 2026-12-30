@@ -6,6 +6,7 @@ import unicodedata
 
 from flask import Blueprint, jsonify, request, session
 
+from hesap.billing import load_parties, store_parties
 from hesap.dates import today_local, validate_month
 from hesap.db import MAX_INTEGER, db, lock_for_write, search_pattern
 from hesap.pagination import load_list, requested_page
@@ -96,7 +97,7 @@ def invoice_filter(args, business_id):
 
 
 def load_invoice(connection, invoice_id, business_id):
-    """Return (invoice, items, payments), or None when the business has no such invoice."""
+    """Return (invoice, items, payments, parties), or None when the business has no such invoice."""
     row = connection.execute(
         f"{INVOICE_SELECT} WHERE i.id = ? AND i.business_id = ?", (invoice_id, business_id)
     ).fetchone()
@@ -110,7 +111,7 @@ def load_invoice(connection, invoice_id, business_id):
         SELECT id, amount_cents, payment_date, transaction_id, created_at
         FROM invoice_payments WHERE invoice_id = ? ORDER BY payment_date ASC, id ASC
     """, (invoice_id,)).fetchall()
-    return row, items, payments
+    return row, items, payments, load_parties(connection, invoice_id)
 
 
 def as_invoice_summary(row):
@@ -141,7 +142,7 @@ def as_invoice_summary(row):
     }
 
 
-def as_invoice_detail(row, items, payments):
+def as_invoice_detail(row, items, payments, parties):
     summary = as_invoice_summary(row)
     summary["items"] = [
         {
@@ -163,7 +164,7 @@ def as_invoice_detail(row, items, payments):
         }
         for p in payments
     ]
-    return summary
+    return {**summary, **parties}
 
 
 def validate_invoice(payload):
@@ -288,6 +289,7 @@ def create_invoice():
                 VALUES (?, ?, ?, ?)
             """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"]) for it in items])
 
+            store_parties(connection, invoice_id)
             invoice = load_invoice(connection, invoice_id, business_id)
 
         return jsonify(as_invoice_detail(*invoice)), 201
@@ -346,6 +348,7 @@ def update_invoice(invoice_id):
                 VALUES (?, ?, ?, ?)
             """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"]) for it in items])
 
+            store_parties(connection, invoice_id)
             invoice = load_invoice(connection, invoice_id, business_id)
 
         return jsonify(as_invoice_detail(*invoice))

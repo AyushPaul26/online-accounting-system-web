@@ -10,7 +10,9 @@ from flask import Blueprint, Response, jsonify, request, session
 
 from hesap.dates import today_local
 from hesap.db import db
-from hesap.invoices import INVOICE_ORDER, INVOICE_SELECT, as_invoice_summary, invoice_filter, load_invoice
+from hesap.invoices import (
+    INVOICE_ORDER, INVOICE_SELECT, as_invoice_detail, invoice_filter, load_invoice,
+)
 from hesap.pdf import HAVE_REPORTLAB, generate_invoice_pdf, generate_summary_pdf
 from hesap.security import login_required
 from hesap.summary import load_summary
@@ -124,19 +126,14 @@ def export_invoice_pdf(invoice_id):
     if not HAVE_REPORTLAB:
         return jsonify(error="PDF servisi için 'reportlab' kütüphanesi kurulu olmalıdır."), 501
 
-    business_id = session["business_id"]
     with db() as connection:
-        biz = connection.execute("SELECT name FROM businesses WHERE id = ?", (business_id,)).fetchone()
-        biz_name = biz["name"] if biz else "İşletmem"
-
-        invoice = load_invoice(connection, invoice_id, business_id)
+        invoice = load_invoice(connection, invoice_id, session["business_id"])
 
     if invoice is None:
         return jsonify(error="Fatura bulunamadı."), 404
-    row, items, payments = invoice
-    inv_dict = as_invoice_summary(row)
-    pdf_bytes = generate_invoice_pdf(biz_name, inv_dict, items, payments)
-    filename = f"fatura_{inv_dict['invoice_number']}.pdf"
+    detail = as_invoice_detail(*invoice)
+    pdf_bytes = generate_invoice_pdf(detail)
+    filename = f"fatura_{detail['invoice_number']}.pdf"
 
     return Response(
         pdf_bytes,

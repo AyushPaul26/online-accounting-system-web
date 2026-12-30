@@ -81,7 +81,21 @@ def draw_business_name(c, business_name, y, max_width):
     c.drawString(50, y, fit_text(name, PDF_FONT_BOLD, size, max_width))
 
 
-def generate_invoice_pdf(business_name, invoice, items, payments):
+def billing_lines(party, font, size, max_width):
+    """Wrapped address, tax and contact lines of the seller or customer; empty fields are left out."""
+    tax_number = party["tax_number"]
+    values = [
+        *party["address"].split("\n"),
+        party["tax_office"] and f"Vergi Dairesi: {party['tax_office']}",
+        tax_number and f"{'VKN' if len(tax_number) == 10 else 'T.C. Kimlik No'}: {tax_number}",
+        party.get("email"),
+        party.get("phone") and f"Tel: {party['phone']}",
+    ]
+    return [line for value in values if pdf_text(value) for line in wrap_text(value, font, size, max_width)]
+
+
+def generate_invoice_pdf(invoice):
+    """Render an invoice, given as the detail object of the API, as an A4 PDF."""
     if not HAVE_REPORTLAB:
         raise RuntimeError("PDF oluşturucu kütüphane (reportlab) yüklü değil.")
     buf = io.BytesIO()
@@ -89,6 +103,9 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
     c = canvas.Canvas(buf, pagesize=A4, initialFontName=PDF_FONT)
     width, height = A4
     page = 1
+    seller, customer = invoice["seller"], invoice["customer"]
+    # Sol sütun 50–320, sağdaki fatura no ve tarihler 340–545 arasındadır.
+    left_width, right_width = 270, 205
 
     def footer():
         c.setFont(PDF_FONT, 8)
@@ -103,9 +120,21 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
         page += 1
         c.setFont(PDF_FONT, 8)
         c.setFillColor(colors.HexColor("#777777"))
-        heading = f"{business_name} - Fatura No: {invoice['invoice_number']}"
-        c.drawString(50, height - 40, fit_text(heading, PDF_FONT, 8, width - 100))
+        number_text = fit_text(f"- Fatura No: {invoice['invoice_number']}", PDF_FONT, 8, 460)
+        name_width = width - 105 - pdfmetrics.stringWidth(number_text, PDF_FONT, 8)
+        c.drawString(50, height - 40, f"{fit_text(seller['name'], PDF_FONT, 8, name_width)} {number_text}")
         return height - 70
+
+    def left_lines(y, lines, font, size, leading):
+        """Draw lines in the left column, on a new page when the footer is reached."""
+        for line in lines:
+            if y < 60:
+                y = new_page()
+            c.setFont(font, size)
+            c.setFillColor(colors.black)
+            c.drawString(50, y, line)
+            y -= leading
+        return y
 
     def table_header(y):
         c.setFillColor(colors.HexColor("#f4f7f5"))
@@ -120,41 +149,45 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
         c.setFillColor(colors.black)
         return y - 20
 
-    # Header / Title
-    draw_business_name(c, business_name, height - 60, width - 200)
-    c.setFont(PDF_FONT, 9)
-    c.drawString(50, height - 75, "Hesap — Ön Muhasebe ve Fatura Sistemi")
+    # Header: the seller on the left, the invoice number on the right
+    name = pdf_text(seller["name"])
+    name_size = fit_size(name, PDF_FONT_BOLD, 18, width - 200, 12)
+    if pdfmetrics.stringWidth(name, PDF_FONT_BOLD, name_size) <= width - 200:
+        name_lines = [name]
+    else:
+        name_lines = wrap_text(name, PDF_FONT_BOLD, name_size, left_width)
+    details = billing_lines(seller, PDF_FONT, 9, left_width) or ["Hesap — Ön Muhasebe ve Fatura Sistemi"]
+    y = left_lines(height - 60, name_lines, PDF_FONT_BOLD, name_size, 15)
+    seller_y = left_lines(y, details, PDF_FONT, 9, 12) + 12  # son satırın yeri
 
     c.setFont(PDF_FONT_BOLD, 16)
     c.drawRightString(width - 50, height - 60, "FATURA")
     number = pdf_text(f"No: {invoice['invoice_number']}")
-    number_size = fit_size(number, PDF_FONT, 10, 300, 6)
+    number_size = fit_size(number, PDF_FONT, 10, right_width, 8)
     c.setFont(PDF_FONT, number_size)
-    c.drawRightString(width - 50, height - 75, fit_text(number, PDF_FONT, number_size, 300))
+    number_y = height - 75
+    for index, line in enumerate(wrap_text(number, PDF_FONT, number_size, right_width)):
+        number_y = height - 75 - 11 * index
+        c.drawRightString(width - 50, number_y, line)
 
     # Line separator
+    top = min(seller_y, number_y) - 10
     c.setLineWidth(1)
     c.setStrokeColor(colors.HexColor("#24745b"))
-    c.line(50, height - 85, width - 50, height - 85)
+    c.line(50, top, width - 50, top)
 
     # Info Grid: Customer & Invoice Details
+    if top - 55 < 60:
+        top = new_page() + 25
+    c.setFillColor(colors.black)
     c.setFont(PDF_FONT_BOLD, 10)
-    c.drawString(50, height - 110, "MÜŞTERİ:")
-    c.setFont(PDF_FONT, 10)
-    y = height - 125
-    for value in (invoice["customer_name"], invoice.get("customer_email")):
-        for line in wrap_text(value, PDF_FONT, 10, 270) if value else ():
-            c.drawString(50, y, line)
-            y -= 15
-
-    c.setFont(PDF_FONT_BOLD, 10)
-    c.drawRightString(width - 160, height - 110, "Düzenleme Tarihi:")
-    c.drawRightString(width - 160, height - 125, "Vade Tarihi:")
-    c.drawRightString(width - 160, height - 140, "Durum:")
+    c.drawRightString(width - 160, top - 25, "Düzenleme Tarihi:")
+    c.drawRightString(width - 160, top - 40, "Vade Tarihi:")
+    c.drawRightString(width - 160, top - 55, "Durum:")
 
     c.setFont(PDF_FONT, 10)
-    c.drawString(width - 150, height - 110, invoice["issue_date"])
-    c.drawString(width - 150, height - 125, invoice["due_date"])
+    c.drawString(width - 150, top - 25, invoice["issue_date"])
+    c.drawString(width - 150, top - 40, invoice["due_date"])
 
     status_tr = {
         "unpaid": "ÖDENMEDİ",
@@ -162,12 +195,22 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
         "paid": "ÖDENDİ",
         "cancelled": "İPTAL EDİLDİ"
     }.get(invoice["status"], invoice["status"].upper())
-    c.drawString(width - 150, height - 140, status_tr)
+    c.drawString(width - 150, top - 55, status_tr)
+
+    first_page = page
+    y = left_lines(top - 25, ["MÜŞTERİ:"], PDF_FONT_BOLD, 10, 15)
+    customer_lines = wrap_text(customer["name"], PDF_FONT, 10, left_width)
+    customer_lines += billing_lines(customer, PDF_FONT, 10, left_width)
+    y = left_lines(y, customer_lines, PDF_FONT, 10, 15) - 25
+    if page == first_page:
+        y = min(top - 95, y)
 
     # Table: long descriptions wrap, the header repeats on every page
-    y = table_header(min(height - 180, y - 25))
-    for it in items:
-        lines = wrap_text(it["description"], PDF_FONT, 8, 255)
+    items = [(it, wrap_text(it["description"], PDF_FONT, 8, 255)) for it in invoice["items"]]
+    if items and y - 27 - 11 * len(items[0][1]) < 55:  # başlık, ilk satırından ayrı sayfada kalmasın
+        y = new_page()
+    y = table_header(y)
+    for it, lines in items:
         row_height = 7 + 11 * len(lines)
         if y - row_height < 55:
             y = table_header(new_page())
