@@ -6,7 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -57,7 +57,7 @@ class BaseCase(unittest.TestCase):
         sign_in(client, business_id)
 
     def make_invoice(self, number="FTR-1", unit=10000, qty=2, vat_rate=None, issue=None, due=None):
-        today = date.today()
+        today = server.today_local()
         payload = {
             "customer_id": self.customer_id,
             "invoice_number": number,
@@ -99,7 +99,7 @@ class VatTests(BaseCase):
     def test_payments_are_limited_by_total_including_vat(self):
         invoice = self.make_invoice(unit=10000, qty=1, vat_rate=20).get_json()  # toplam 12000
         url = f"/api/invoices/{invoice['id']}/payments"
-        today = date.today().isoformat()
+        today = server.today_local().isoformat()
         self.assertEqual(self.client.post(url, json={"amount_cents": 12001, "payment_date": today}).status_code, 400)
         res = self.client.post(url, json={"amount_cents": 12000, "payment_date": today})
         self.assertEqual(res.status_code, 201)
@@ -142,6 +142,7 @@ class LegacyMigrationTests(unittest.TestCase):
         )
         self.assertNotIn("vat_rate", schema)
         conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(schema)
         biz = conn.execute("INSERT INTO businesses (name) VALUES ('B')").lastrowid
@@ -194,7 +195,7 @@ class PaymentDeletionTests(BaseCase):
     def _pay(self, invoice_id, cents):
         res = self.client.post(
             f"/api/invoices/{invoice_id}/payments",
-            json={"amount_cents": cents, "payment_date": date.today().isoformat()},
+            json={"amount_cents": cents, "payment_date": server.today_local().isoformat()},
         )
         self.assertEqual(res.status_code, 201)
         return res.get_json()
@@ -241,10 +242,10 @@ class LockedTransactionTests(BaseCase):
         self.invoice_id = invoice["id"]
         self.client.post(
             f"/api/invoices/{self.invoice_id}/payments",
-            json={"amount_cents": 10000, "payment_date": date.today().isoformat()},
+            json={"amount_cents": 10000, "payment_date": server.today_local().isoformat()},
         )
         self.client.post("/api/transactions", json={
-            "type": "expense", "cents": 500, "date": date.today().isoformat(),
+            "type": "expense", "cents": 500, "date": server.today_local().isoformat(),
             "category": "Kira", "description": "Normal gider"})
         rows = self.client.get("/api/transactions").get_json()
         self.linked = next(r for r in rows if r.get("invoice_id"))
@@ -258,7 +259,7 @@ class LockedTransactionTests(BaseCase):
         url = f"/api/transactions/{self.linked['id']}"
         self.assertEqual(self.client.delete(url).status_code, 409)
         res = self.client.put(url, json={
-            "type": "income", "cents": 1, "date": date.today().isoformat(),
+            "type": "income", "cents": 1, "date": server.today_local().isoformat(),
             "category": "Hizmet geliri", "description": "değiştirildi"})
         self.assertEqual(res.status_code, 409)
         still = next(r for r in self.client.get("/api/transactions").get_json() if r["id"] == self.linked["id"])
@@ -267,7 +268,7 @@ class LockedTransactionTests(BaseCase):
     def test_normal_records_remain_editable_and_deletable(self):
         url = f"/api/transactions/{self.normal['id']}"
         res = self.client.put(url, json={
-            "type": "expense", "cents": 900, "date": date.today().isoformat(),
+            "type": "expense", "cents": 900, "date": server.today_local().isoformat(),
             "category": "Kira", "description": "Güncel"})
         self.assertEqual(res.status_code, 200)
         self.assertEqual(self.client.delete(url).status_code, 204)
@@ -276,7 +277,7 @@ class LockedTransactionTests(BaseCase):
 class OverdueFilterTests(BaseCase):
     def setUp(self):
         super().setUp()
-        today = date.today()
+        today = server.today_local()
         past, future = today - timedelta(days=10), today + timedelta(days=10)
         self.overdue = self.make_invoice("OD-1", issue=past - timedelta(days=30), due=past).get_json()
         self.current = self.make_invoice("OK-1", due=future).get_json()
@@ -291,7 +292,7 @@ class OverdueFilterTests(BaseCase):
 
     def test_partially_paid_late_invoice_counts_as_overdue(self):
         self.client.post(f"/api/invoices/{self.overdue['id']}/payments",
-                         json={"amount_cents": 100, "payment_date": date.today().isoformat()})
+                         json={"amount_cents": 100, "payment_date": server.today_local().isoformat()})
         rows = self.client.get("/api/invoices?status=overdue").get_json()
         self.assertEqual([r["invoice_number"] for r in rows], ["OD-1"])
 

@@ -170,6 +170,58 @@ class CustomerApiTestCase(unittest.TestCase):
         res_del = self.client.delete(f"/api/customers/{cust_id}")
         self.assertEqual(res_del.status_code, 404)
 
+    def _names(self, url, query, key="name"):
+        res = self.client.get(url, query_string={"q": query})
+        self.assertEqual(res.status_code, 200)
+        return sorted(row[key] for row in res.get_json())
+
+    def test_search_ignores_turkish_letter_case(self):
+        self.login(self.biz1_id)
+        for name, email in (("ŞİRİN Ltd", "INFO@SIRIN.COM"), ("Işık Çözüm", ""), ("Öztürk Gıda", "")):
+            self.client.post("/api/customers", json={"name": name, "email": email})
+        for query, expected in (
+            ("şirin", ["ŞİRİN Ltd"]), ("ŞİRİN", ["ŞİRİN Ltd"]), ("info@sirin", ["ŞİRİN Ltd"]),
+            ("ışık", ["Işık Çözüm"]), ("IŞIK", ["Işık Çözüm"]), ("ÇÖZÜM", ["Işık Çözüm"]),
+            ("öztürk", ["Öztürk Gıda"]), ("GIDA", ["Öztürk Gıda"]), ("yok", []),
+        ):
+            with self.subTest(query):
+                self.assertEqual(self._names("/api/customers", query), expected)
+
+    def test_search_treats_like_wildcards_as_plain_text(self):
+        self.login(self.biz1_id)
+        for name in ("Yüzde %50 Ltd", "Alt_Çizgi", "Ters\\Bölü", "Sade"):
+            self.client.post("/api/customers", json={"name": name})
+        for query, expected in (("%", ["Yüzde %50 Ltd"]), ("_", ["Alt_Çizgi"]), ("\\", ["Ters\\Bölü"])):
+            with self.subTest(query):
+                self.assertEqual(self._names("/api/customers", query), expected)
+
+    def test_invoice_search_uses_the_same_rules(self):
+        self.login(self.biz1_id)
+        for name, number in (("ŞİRİN Ltd", "ŞB-1"), ("Sade", "A_%-2")):
+            customer = self.client.post("/api/customers", json={"name": name}).get_json()
+            self.client.post("/api/invoices", json={
+                "customer_id": customer["id"], "invoice_number": number,
+                "issue_date": "2026-11-01", "due_date": "2026-11-10",
+                "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000}],
+            })
+        for query, expected in (("şirin", ["ŞB-1"]), ("şb", ["ŞB-1"]), ("%", ["A_%-2"]), ("_", ["A_%-2"])):
+            with self.subTest(query):
+                self.assertEqual(self._names("/api/invoices", query, "invoice_number"), expected)
+
+    def test_email_validation(self):
+        self.login(self.biz1_id)
+        valid = ("a@b.co", "ad.soyad+fatura@firma.com.tr", "o'neil@mail-server.net", "x_1@xn--rnek-5qa.com",
+                 "bilgi@örnek.com", "  bosluklu@kenar.com  ")
+        invalid = ("@.", "a b@c.com", "a@b c.com", "@firma.com", "ali@", "ali@firma", "ali@.com", "ali@firma.",
+                   "ali@firma..com", "ali@@firma.com", "ali@x@firma.com", ".ali@firma.com", "ali.@firma.com",
+                   "a..b@firma.com", "ali@-firma.com", "ali@firma-.com", "ali@firma.c", "a\n@firma.com",
+                   "a@" + "b" * 100 + ".com")
+        for expected, addresses in ((201, valid), (400, invalid)):
+            for email in addresses:
+                with self.subTest(email=email):
+                    res = self.client.post("/api/customers", json={"name": "Test", "email": email})
+                    self.assertEqual(res.status_code, expected)
+
 
 if __name__ == "__main__":
     unittest.main()

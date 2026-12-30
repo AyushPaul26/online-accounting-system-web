@@ -97,7 +97,8 @@ erDiagram
   ```json
   { "error": "Oturum açmanız gerekiyor." }
   ```
-- **Hata Yanıtları:** Doğrulama hatalarında `400 Bad Request`, bulunamayan kayıtlarda `404 Not Found`, çakışmalarda (aynı fatura no veya ilişkili kayıt silme engeli) `409 Conflict` ve `{"error": "Açıklayıcı Türkçe mesaj"}` döner.
+- **Hata Yanıtları:** Doğrulama hatalarında `400 Bad Request`, bulunamayan kayıtlarda `404 Not Found`, çakışmalarda (aynı fatura no veya ilişkili kayıt silme engeli) `409 Conflict` ve `{"error": "Açıklayıcı Türkçe mesaj"}` döner. Veritabanı başka bir yazma işlemi nedeniyle kilitliyse de `409` döner; istek kısa süre sonra tekrarlanabilir. JSON nesnesi bekleyen uçlar başka türde (dizi, metin, sayı) veya bozuk gövdeye `400` döner. `/api/*` altındaki `404`, `405` ve `500` yanıtları da aynı JSON biçimindedir.
+- **Tarihler:** Gecikme (`is_overdue`, `overdue`) ve varsayılan dönem hesapları sunucunun saat diliminden bağımsız olarak Türkiye tarihine (`Europe/Istanbul`) göre yapılır. `created_at` alanları UTC'dir (`YYYY-MM-DD HH:MM:SS`); istemci gösterirken yerel saate çevirmelidir.
 
 ---
 
@@ -199,7 +200,7 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 ### `GET /api/customers`
 İşletmeye kayıtlı müşterileri alfabetik sırayla listeler.
 - **Sorgu Parametreleri (İsteğe Bağlı):**
-  - `?q=aranacak_kelime`: Müşteri adı, e-posta veya telefona göre filtreler.
+  - `?q=aranacak_kelime`: Müşteri adı, e-posta veya telefona göre filtreler. Büyük/küçük harf ayrımı Türkçe harflerde de yok sayılır (`şirin`, `ŞİRİN` kaydını bulur; `ı` ve `i` eş sayılır); `%` ve `_` düz karakter olarak aranır.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   [
@@ -217,7 +218,7 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 Tekil müşteri bilgisini döner (`200 OK` veya `404 Not Found`).
 
 ### `POST /api/customers`
-Yeni müşteri oluşturur.
+Yeni müşteri oluşturur. `email` isteğe bağlıdır; verilirse `ad@alan.uzantı` biçiminde ve boşluksuz olmalıdır, aksi halde `400` döner.
 - **İstek Gövdesi:**
   ```json
   {
@@ -245,7 +246,7 @@ Faturaları özet tutarlarıyla birlikte listeler.
   - `?status=unpaid` (`unpaid`, `partially_paid`, `paid`, `cancelled` veya `overdue`). `overdue` = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş faturalar. Bilinmeyen değerde `400` döner.
   - `?customer_id=1`
   - `?month=2026-11`
-  - `?q=FTR-2026` (Fatura no veya müşteri adı araması)
+  - `?q=FTR-2026` (Fatura no veya müşteri adı araması; kurallar müşteri aramasıyla aynıdır)
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   [
@@ -336,6 +337,7 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
     ]
   }
   ```
+  - `invoice_number` 1–50 karakterdir; satır sonu ve kontrol karakterleri `400` döner.
   - `vat_rate` isteğe bağlıdır (varsayılan `0`); yalnızca `0`, `1`, `10` veya `20` kabul edilir, aksi halde `400`.
   - KDV bir fatura kalemi **değildir**: sunucu `subtotal_cents` (kalemlerin toplamı), `vat_cents` ve `total_cents` (= ara toplam + KDV) alanlarını hesaplar. KDV tam kuruşa **yarım yukarı** yuvarlanır (ör. 1050 kuruşun %1'i = 11).
   - Tahsilat üst sınırı ve panodaki bekleyen alacaklar KDV dahil `total_cents` üzerinden hesaplanır.
@@ -371,6 +373,8 @@ Faturaya tahsilat ekler. **Otomatik olarak `transactions` tablosuna `income` (ge
     "message": "Tahsilat kaydedildi ve mali hareketlere gelir olarak işlendi."
   }
   ```
+
+Kalan bakiyeyi aşan veya `payment_date` değeri bugünden (Türkiye tarihi) ileri olan tahsilat `400` döner. Fatura tarihinden önceki tahsilat (avans) kabul edilir. Fatura düzenleme, iptal, silme ve tahsilat istekleri veritabanında sırayla işlenir; aynı anda gelen tahsilatların toplamı fatura tutarını aşamaz.
 
 ### `DELETE /api/invoices/<id>/payments/<payment_id>`
 Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğu **gelir kaydını** siler ve fatura durumunu kalan tahsilatlara göre yeniden hesaplar (`paid` → `partially_paid` / `unpaid`). Başka işletmenin veya olmayan bir tahsilat için `404` döner.
@@ -445,7 +449,7 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 |---|---|---|---|
 | `GET` | `/api/reports/transactions/export?type=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. |
 | `GET` | `/api/reports/invoices/export` | `text/csv` (UTF-8 BOM) | Tüm fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. |
-| `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. |
+| `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
 | `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu PDF olarak indirir. |
 
 CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.

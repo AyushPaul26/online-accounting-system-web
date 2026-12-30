@@ -104,6 +104,7 @@ online-accounting-system-web/
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
 ├── tests/                   # Otomatik birim ve entegrasyon testleri
 ├── vendor/
+│   ├── fonts/               # DejaVu Sans 2.37 (PDF'lere gömülür) ve lisansı
 │   ├── chart.umd.js         # Chart.js 4.5.1 (yerel kopya, CDN gerekmez)
 │   └── LICENSE-chartjs.md   # Chart.js MIT lisansı
 ├── app.js                   # Arayüz davranışı ve API çağrıları
@@ -112,7 +113,7 @@ online-accounting-system-web/
 ├── login.js                 # Giriş ve kayıt ekranının davranışı
 ├── server.py                # Flask uygulaması ve tüm REST API uçları
 ├── styles.css               # Açık/koyu tema ve duyarlı stiller
-└── requirements.txt         # Python bağımlılıkları (Flask, ReportLab)
+└── requirements.txt         # Python bağımlılıkları (Flask, ReportLab, tzdata)
 ```
 
 Yerel veritabanı `database/hesap.db` dosyasında oluşturulur; bu dosya Git'e eklenmez.
