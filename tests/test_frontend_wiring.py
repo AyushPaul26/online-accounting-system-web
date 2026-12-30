@@ -65,6 +65,8 @@ class FrontendWiringTests(unittest.TestCase):
             ('$("customer-delete-confirm").addEventListener("click"', "\n});"),
             ('$("invoice-form").addEventListener("submit"', "\n});"),
             ('$("invoice-payment-form").addEventListener("submit"', "\n});"),
+            ('$("category-form").addEventListener("submit"', "\n});"),
+            ('$("category-delete-form").addEventListener("submit"', "\n});"),
             ("async function cancelInvoice(", "\n}"),
             ("async function deleteInvoice(", "\n}"),
             ("async function deleteInvoicePayment(", "\n}"),
@@ -77,7 +79,7 @@ class FrontendWiringTests(unittest.TestCase):
 
     def test_lists_and_csv_share_the_server_side_filters(self):
         expected = {
-            "transaction": ["q", "type", "month"],
+            "transaction": ["q", "type", "category_id", "month"],
             "customer": ["q"],
             "invoice": ["q", "customer_id", "status", "due_from", "due_to"],
         }
@@ -134,6 +136,26 @@ class FrontendWiringTests(unittest.TestCase):
                 source = APP_JS[APP_JS.index(start):]
                 self.assertIn("loadCustomerOptions();", source[:source.index("\n});")])
 
+
+    def test_categories_come_only_from_the_api(self):
+        self.assertEqual(APP_JS.count('api("/api/categories",'), 1)
+        self.assertEqual(len(re.findall(r"\bcategories\s*=(?!=)", APP_JS)), 2)  # tanım ve setCategories
+        for name in ("Kira", "Faturalar", "Ulaşım", "Personel", "Ürün satışı"):
+            self.assertNotIn(f'"{name}", "', APP_JS)
+        self.assertRegex(INDEX_HTML, r'<select id="category" required></select>')
+        self.assertIn("syncFilters:syncCategoryFilter", APP_JS)
+        for start in ("async function openForm(", "async function openInvoicePayment("):
+            with self.subTest(start):
+                source = APP_JS[APP_JS.index(start):]
+                self.assertRegex(source[:source.index("showModal()")], r"if ?\(!await loadCategories\(\)\) ?return;")
+
+    def test_category_management_matches_the_api_contract(self):
+        self.assertIn('api(id?`/api/categories/${id}`:"/api/categories",{method:id?"PUT":"POST"', APP_JS)
+        self.assertIn('`/api/categories/${category.id}${target?`?move_to=${target.id}`:""}`,{method:"DELETE"}', APP_JS)
+        self.assertIn('category_id:Number($("invoice-payment-category").value)', APP_JS)
+        self.assertRegex(INDEX_HTML, r'<input id="category-name" maxlength="40"')
+        # Yönetim düğmelerinin tamamı tek pencerededir ve o pencere tek düğmeyle açılır.
+        self.assertEqual(APP_JS.count('$("category-dialog").showModal()'), 1)
 
     def test_new_dashboard_request_aborts_the_previous_one(self):
         source = APP_JS[APP_JS.index("async function loadDashboard()"):]

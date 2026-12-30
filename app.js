@@ -1,5 +1,5 @@
 "use strict";
-const categories = { income: ["Hizmet geliri", "Ürün satışı", "Diğer gelirler"], expense: ["Kira", "Faturalar", "Ulaşım", "Ekipman", "Personel", "Diğer giderler"] };
+const categoryTypes = { income: "Gelir", expense: "Gider" };
 const storageKey = "hesap.transactions.v1";
 const importDeclinedKey = "hesap.import-declined";
 const reminderClosedKey = "hesap.recovery-reminder-closed";
@@ -9,10 +9,10 @@ const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", 
 const timeZone = "Europe/Istanbul";
 const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); // sv-SE: YYYY-AA-GG
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
-let customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, customerRequest = null;
+let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, customerRequest = null;
 const pageSize = 50; // listelerde sayfa başına kayıt
 const numberText = (value) => new Intl.NumberFormat("tr-TR").format(value);
-const transactionFilters = { q:"search", type:"type-filter", month:"month-filter" }; // API parametresi: alan
+const transactionFilters = { q:"search", type:"type-filter", category_id:"category-filter", month:"month-filter" }; // API parametresi: alan
 const customerFilters = { q:"customer-search" };
 const invoiceFilters = { q:"invoice-search", customer_id:"invoice-customer-filter", status:"invoice-status-filter", due_from:"invoice-due-from", due_to:"invoice-due-to" };
 const themeButton = $("theme-toggle");
@@ -57,8 +57,40 @@ function notify(message) {
  toastTimer = setTimeout(() => { $("toast").hidden = true; clearAnnouncements(); }, 4500);
  announceTimer = setTimeout(() => topLayer().querySelector(":scope > .announcer").textContent = message, 150);
 }
-function setCategories(selected) { $("category").replaceChildren(...categories[$("type").value].map(name => new Option(name, name))); if (selected) $("category").value = selected; }
-function openForm(record) { $("transaction-form").reset(); editingId = record?.id || null; $("dialog-title").textContent = record ? "İşlemi düzenle" : "Yeni işlem ekle"; $("type").value = record?.type || "income"; setCategories(record?.category); $("amount").value = record ? (record.cents / 100).toFixed(2) : ""; $("date").value = record?.date || today(); $("description").value = record?.description || ""; $("form-error").textContent = ""; $("transaction-dialog").showModal(); }
+// Kategoriler sunucudan gelir. Seçim kutuları kategorinin numarasını tutar; ad başka yerde değişirse seçim kaybolmaz.
+const categoriesOf = (type) => categories.filter(category => category.type === type);
+const categoryById = (id) => categories.find(category => String(category.id) === String(id));
+const categoryOption = (category) => new Option(category.name, String(category.id));
+const defaultCategory = (type) => categoriesOf(type).find(category => type === "income" && category.name === "Hizmet geliri") || categoriesOf(type)[0];
+function fillCategorySelect(select, list, selected) { // seçili kategori artık yoksa yerine başkası sessizce seçilmez
+ const found = list.some(category => String(category.id) === String(selected));
+ select.replaceChildren(...(found ? [] : [new Option("Kategori seçin", "")]), ...list.map(categoryOption)); select.value = found ? String(selected) : "";
+}
+function syncCategoryFilter() { // yalnızca seçili türün kategorileri kalır; türle çelişen seçim sıfırlanır
+ const select = $("category-filter"), selected = select.value, type = $("type-filter").value;
+ const groups = Object.entries(categoryTypes).filter(([key]) => !type || key === type).map(([key, label]) => { const group = document.createElement("optgroup"); group.label = label; group.append(...categoriesOf(key).map(categoryOption)); return group; });
+ select.replaceChildren(new Option("Tüm kategoriler", ""), ...groups); select.value = selected; if (select.selectedIndex < 0) select.value = "";
+}
+function setCategories(list) {
+ const filter = $("category-filter"), filtered = filter.value; categories = list; syncCategoryFilter();
+ if (filter.value !== filtered && currentRoute === "transactions") lists.transactions.load({ announce: true }); // seçili kategori silinmiş
+ if ($("transaction-dialog").open) fillCategorySelect($("category"), categoriesOf($("type").value), $("category").value);
+ if ($("invoice-payment-dialog").open) fillCategorySelect($("invoice-payment-category"), categoriesOf("income"), $("invoice-payment-category").value);
+ renderCategoryManager(); if ($("category-delete-dialog").open) showCategoryDelete();
+}
+async function loadCategories() {
+ const request = new AbortController(); categoryRequest?.abort(); categoryRequest = request;
+ try { const list = await api("/api/categories", { signal: request.signal }); if (request.signal.aborted) return false; setCategories(list); return true; }
+ catch (error) { if (!request.signal.aborted) notify(`Kategoriler yüklenemedi: ${error.message}`); return false; }
+}
+// Kayıt sunucuda reddedildiyse kategori başka yerde silinmiş olabilir: seçenekler yenilenir, yazılanlar yerinde kalır.
+async function recheckCategory(error, select) { if (error.status && await loadCategories() && !select.value) select.focus(); }
+async function openForm(record = null, type = "income", title = "Yeni işlem ekle") {
+ if (!await loadCategories()) return;
+ $("transaction-form").reset(); editingId = record?.id || null; $("dialog-title").textContent = record ? "İşlemi düzenle" : title; $("type").value = record?.type || type;
+ const list = categoriesOf($("type").value); fillCategorySelect($("category"), list, (record ? list.find(category => category.name === record.category) : defaultCategory(type))?.id);
+ $("amount").value = record ? (record.cents / 100).toFixed(2) : ""; $("date").value = record?.date || today(); $("description").value = record?.description || ""; $("form-error").textContent = ""; $("transaction-dialog").showModal();
+}
 function cell(text, className) { const td = document.createElement("td"); td.textContent = text; if (className) td.className = className; return td; }
 // Dar ekranda satırlar CSS ile karta dönüşür; display değişince tablo anlamı kaybolmasın diye roller açıkça yazılır.
 function prepareCardTable(table) {
@@ -69,7 +101,7 @@ function prepareCardTable(table) {
 }
 // Gelir-gider, fatura ve müşteri listelerinin ortak davranışı: arama, filtre ve sayfalama sunucuda çalışır.
 // Yanıt gelene kadar eldeki liste ekranda kalır. Yeni istek öncekini iptal eder; geç gelen eski yanıt yazılmaz.
-function createList({ prefix, path, filters, unit, createRow, emptyText, noMatchText, errorTitle }) {
+function createList({ prefix, path, filters, syncFilters, unit, createRow, emptyText, noMatchText, errorTitle }) {
  const part=name=>$(prefix+name), wrap=part("table-wrap"), rows=part("rows"), empty=part("empty"), pager=part("pager"), status=part("filter-status");
  let page=1, pages=1, lastQuery="", timer=null, request=null;
  // Listenin ve CSV'nin filtreleri buradan çıkar; ikisi hep aynı kayıtları verir.
@@ -103,7 +135,7 @@ function createList({ prefix, path, filters, unit, createRow, emptyText, noMatch
   return message;
  }
  async function load({announce=false,toTop=false}={}) {
-  clearTimeout(timer); timer=null; request?.abort();
+  clearTimeout(timer); timer=null; request?.abort(); syncFilters?.();
   const current=new AbortController(), filter=query(), getPage=()=>api(`${path}${filter?`${filter}&`:"?"}limit=${pageSize}&page=${page}`,{signal:current.signal});
   request=current; status.textContent=""; if (filter!==lastQuery) page=1; lastQuery=filter;
   try {
@@ -124,8 +156,8 @@ function createList({ prefix, path, filters, unit, createRow, emptyText, noMatch
  return { load, query, applyPendingFilter() { if (timer) load({announce:true}); } };
 }
 const lists = {
- transactions: createList({ prefix:"", path:"/api/transactions", filters:transactionFilters, unit:"kayıt", createRow:transactionRow, errorTitle:"İşlemler yüklenemedi",
-  emptyText:["İlk kaydınızla başlayın","Bir gelir veya gider ekleyerek işletmenizin mali hareketlerini takip etmeye başlayın."], noMatchText:["Bu filtrelere uygun kayıt yok","Aramanızı veya tarih ve tür filtrelerini değiştirin."] }),
+ transactions: createList({ prefix:"", path:"/api/transactions", filters:transactionFilters, syncFilters:syncCategoryFilter, unit:"kayıt", createRow:transactionRow, errorTitle:"İşlemler yüklenemedi",
+  emptyText:["İlk kaydınızla başlayın","Bir gelir veya gider ekleyerek işletmenizin mali hareketlerini takip etmeye başlayın."], noMatchText:["Bu filtrelere uygun kayıt yok","Aramanızı veya filtreleri değiştirmeyi deneyin."] }),
  invoices: createList({ prefix:"invoice-", path:"/api/invoices", filters:invoiceFilters, unit:"fatura", createRow:invoiceRow, errorTitle:"Faturalar yüklenemedi",
   emptyText:["Henüz fatura yok","İlk faturayı oluşturarak müşteri ve hizmet kalemlerinizi kaydedin."], noMatchText:["Filtreye uygun fatura bulunamadı","Arama metnini veya filtreleri değiştirmeyi deneyin."] }),
  customers: createList({ prefix:"customer-", path:"/api/customers", filters:customerFilters, unit:"müşteri", createRow:customerRow, errorTitle:"Müşteriler yüklenemedi",
@@ -175,13 +207,13 @@ async function offerLegacyImport() {
 $("transaction-form").addEventListener("submit", async event => {
  event.preventDefault(); const amount=$("amount").value, description=$("description").value.trim(), cents=Math.round(Number(amount)*100);
  if (!description || !/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isSafeInteger(cents) || cents<=0 || cents>99999999999 || !validDate($("date").value)) { $("form-error").textContent="Geçerli açıklama, tarih ve en fazla iki ondalık basamaklı pozitif tutar girin."; return; }
- const record={type:$("type").value,cents,date:$("date").value,category:$("category").value,description};
+ const record={type:$("type").value,cents,date:$("date").value,category:categoryById($("category").value)?.name,description};
  try {
   await api(editingId?`/api/transactions/${editingId}`:"/api/transactions",{method:editingId?"PUT":"POST",body:JSON.stringify(record)});
   $("transaction-dialog").close(); notify(editingId?"İşlem güncellendi.":"İşlem kaydedildi."); refreshView();
- } catch(error) { $("form-error").textContent=error.message; }
+ } catch(error) { $("form-error").textContent=error.message; recheckCategory(error,$("category")); }
 });
-$("type").addEventListener("change",()=>setCategories());
+$("type").addEventListener("change",()=>fillCategorySelect($("category"),categoriesOf($("type").value),defaultCategory($("type").value)?.id));
 for (const id of ["add-button","empty-add"]) $(id).addEventListener("click",()=>openForm());
 for (const id of ["close-dialog","cancel-dialog"]) $(id).addEventListener("click",()=>$ ("transaction-dialog").close());
 
@@ -205,6 +237,7 @@ function renderRoute() {
  if(route==="dashboard"&&currentRoute!=="dashboard")loadDashboard();
  if(lists[route]&&currentRoute!==route)lists[route].load();
  if(route==="invoices"&&currentRoute!=="invoices")loadCustomerOptions();
+ if(route==="transactions"&&currentRoute!=="transactions")loadCategories();
  currentRoute=route;
  closeSidebar();
 }
@@ -216,8 +249,8 @@ window.addEventListener("hashchange",renderRoute);
 setupDashboardFilters();
 $("dashboard-month").addEventListener("change",loadDashboard); $("dashboard-year").addEventListener("change",loadDashboard);
 $("dashboard-retry").addEventListener("click",retryDashboard);
-$("quick-income").addEventListener("click",()=>{openForm();$("type").value="income";setCategories();$("dialog-title").textContent="Yeni gelir ekle";});
-$("quick-expense").addEventListener("click",()=>{openForm();$("type").value="expense";setCategories();$("dialog-title").textContent="Yeni gider ekle";});
+$("quick-income").addEventListener("click",()=>openForm(null,"income","Yeni gelir ekle"));
+$("quick-expense").addEventListener("click",()=>openForm(null,"expense","Yeni gider ekle"));
 $("quick-invoice").addEventListener("click",()=>{location.hash="invoices";});
 $("dashboard-pdf-button").addEventListener("click",downloadDashboardPdf);
 if(!location.hash)history.replaceState(null,"",`${location.pathname}${location.search}#dashboard`);
@@ -390,11 +423,12 @@ async function openInvoiceDetail(invoiceId){
  }catch(error){$("invoice-detail-title").textContent="Fatura ayrıntısı açılamadı";const note=document.createElement("p");note.className="form-error";note.textContent=error.message;$("invoice-detail-body").append(note);}
 }
 
-function openInvoicePayment(invoice){
+async function openInvoicePayment(invoice){
+ if(!await loadCategories())return;
  activePaymentInvoice=invoice; $("invoice-payment-form").reset(); $("invoice-payment-title").textContent=`Tahsilat ekle · ${invoice.invoice_number}`;
  $("invoice-payment-balance").textContent=`Kalan bakiye: ${currency(invoice.remaining_cents)}`;
  const amount=$("invoice-payment-amount"); amount.min="0.01"; amount.max=(invoice.remaining_cents/100).toFixed(2); amount.value=(invoice.remaining_cents/100).toFixed(2);
- const paymentDate=$("invoice-payment-date"); paymentDate.value=today(); paymentDate.min=invoice.issue_date; paymentDate.max=today(); $("invoice-payment-error").textContent=""; $("invoice-payment-dialog").showModal(); amount.focus();
+ const paymentDate=$("invoice-payment-date"); paymentDate.value=today(); paymentDate.min=invoice.issue_date; paymentDate.max=today(); fillCategorySelect($("invoice-payment-category"),categoriesOf("income"),defaultCategory("income")?.id); $("invoice-payment-error").textContent=""; $("invoice-payment-dialog").showModal(); amount.focus();
 }
 
 for(const id of ["invoice-add-button","invoice-empty-add"])$(id).addEventListener("click",()=>openInvoiceDialog());
@@ -418,8 +452,8 @@ $("invoice-payment-form").addEventListener("submit",async event=>{
  if(!validDate(paymentDate)||paymentDate>today()){$("invoice-payment-error").textContent="Geçerli bir tahsilat tarihi girin; ileri tarih seçilemez.";return;}
  if(paymentDate<activePaymentInvoice.issue_date){$("invoice-payment-error").textContent="Tahsilat tarihi fatura tarihinden önce olamaz.";return;}
  const button=$("invoice-payment-save");button.disabled=true;button.textContent="Kaydediliyor…";
- try{const result=await api(`/api/invoices/${activePaymentInvoice.id}/payments`,{method:"POST",body:JSON.stringify({amount_cents:amountCents,payment_date:paymentDate})});const invoiceId=activePaymentInvoice.id;$("invoice-payment-dialog").close();notify(result.message||"Tahsilat kaydedildi.");await refreshView();openInvoiceDetail(invoiceId);}
- catch(error){$("invoice-payment-error").textContent=error.message;}
+ try{const result=await api(`/api/invoices/${activePaymentInvoice.id}/payments`,{method:"POST",body:JSON.stringify({amount_cents:amountCents,payment_date:paymentDate,category_id:Number($("invoice-payment-category").value)})});const invoiceId=activePaymentInvoice.id;$("invoice-payment-dialog").close();notify(result.message||"Tahsilat kaydedildi.");await refreshView();openInvoiceDetail(invoiceId);}
+ catch(error){$("invoice-payment-error").textContent=error.message;recheckCategory(error,$("invoice-payment-category"));}
  finally{button.disabled=false;button.textContent="Tahsilatı kaydet";}
 });
 $("invoice-form").addEventListener("submit",async event=>{
@@ -453,7 +487,7 @@ function compactMoney(cents){return new Intl.NumberFormat("tr-TR",{notation:"com
 const charts={};
 function chartTheme(){
  const css=getComputedStyle(document.documentElement),read=name=>css.getPropertyValue(name).trim();
- return {income:read("--chart-income"),expense:read("--chart-expense"),net:read("--chart-net"),grid:read("--chart-grid"),label:read("--chart-label"),text:read("--text"),textSoft:read("--text-soft"),font:getComputedStyle(document.body).fontFamily,slices:[1,2,3,4,5,6].map(index=>read(`--chart-${index}`))};
+ return {income:read("--chart-income"),expense:read("--chart-expense"),net:read("--chart-net"),grid:read("--chart-grid"),label:read("--chart-label"),text:read("--text"),textSoft:read("--text-soft"),page:read("--page"),surface:read("--surface"),font:getComputedStyle(document.body).fontFamily,slices:[1,2,3,4,5,6].map(index=>read(`--chart-${index}`))};
 }
 function dropChart(key){if(charts[key]){charts[key].destroy();delete charts[key];}}
 function mountChart(key,canvasId,config,theme){
@@ -485,20 +519,32 @@ function drawNetChart(series,theme){
    plugins:{legend:{display:false},tooltip:{callbacks:{title:items=>series[items[0].dataIndex].month_name,label:item=>`${item.parsed.y<0?"Zarar":"Kâr"}: ${currency(Math.abs(item.parsed.y))}`}}},
    scales:{x:{grid:{display:false},ticks:{color:theme.label}},y:{border:{display:false},grid:{color:context=>context.tick.value===0?theme.label:theme.grid},ticks:{color:theme.label,maxTicksLimit:5,callback:value=>compactMoney(value)}}}}},theme);
 }
+// Kategori sayısı sınırsızdır: altı ana renk bitince aynı renklerin koyu ve açık tonlarına geçilir.
+const mixColor=(color,other,ratio)=>`#${[1,3,5].map(at=>Math.round(parseInt(color.slice(at,at+2),16)*(1-ratio)+parseInt(other.slice(at,at+2),16)*ratio).toString(16).padStart(2,"0")).join("")}`;
+function sliceColor(index,theme){
+ const base=theme.slices[index%theme.slices.length],[other,ratio]=[[theme.text,0],[theme.text,.4],[theme.page,.45],[theme.text,.68]][Math.floor(index/theme.slices.length)%4];
+ return mixColor(base,other,ratio);
+}
+function wrapText(text,length){ // grafik ipucu tuvalin dışına taşamaz; uzun ad satırlara bölünür
+ const lines=[""];
+ for(const word of text.split(" ").flatMap(part=>part.match(new RegExp(`.{1,${length}}`,"gu"))||[]))if(!lines.at(-1))lines[lines.length-1]=word;else if(`${lines.at(-1)} ${word}`.length<=length)lines[lines.length-1]+=` ${word}`;else lines.push(word);
+ return lines;
+}
 function drawCategoryChart(breakdown,totalCents,theme){
  const wrap=$("category-chart-wrap"),empty=$("category-chart-empty"),legend=$("category-legend");legend.replaceChildren();
  if(!breakdown.length||totalCents<=0){dropChart("category");wrap.hidden=true;empty.hidden=false;return;}
  wrap.hidden=false;empty.hidden=true;
- const colors=breakdown.map((item,index)=>theme.slices[index%theme.slices.length]);
- const centerText={id:"donutCenter",afterDraw(chart){const {ctx,chartArea}=chart,x=(chartArea.left+chartArea.right)/2,y=(chartArea.top+chartArea.bottom)/2;ctx.save();ctx.textAlign="center";ctx.fillStyle=theme.text;const total=currency(totalCents),room=(chartArea.right-chartArea.left)*.72-14;ctx.font=`700 16px ${theme.font}`;const size=Math.min(16,16*room/ctx.measureText(total).width);ctx.font=`700 ${size}px ${theme.font}`;ctx.fillText(total,x,y-1);ctx.fillStyle=theme.textSoft;ctx.font=`10px ${theme.font}`;ctx.fillText("Toplam gider",x,y+17);ctx.restore();}};
+ const colors=breakdown.map((item,index)=>sliceColor(index,theme));
+ const centerText={id:"donutCenter",beforeDatasetsDraw(chart){const {ctx,chartArea}=chart,x=(chartArea.left+chartArea.right)/2,y=(chartArea.top+chartArea.bottom)/2;ctx.save();ctx.textAlign="center";ctx.fillStyle=theme.text;const total=currency(totalCents),room=(chartArea.right-chartArea.left)*.72-14;ctx.font=`700 16px ${theme.font}`;const size=Math.min(16,16*room/ctx.measureText(total).width);ctx.font=`700 ${size}px ${theme.font}`;ctx.fillText(total,x,y-1);ctx.fillStyle=theme.textSoft;ctx.font=`10px ${theme.font}`;ctx.fillText("Toplam gider",x,y+17);ctx.restore();}};
  mountChart("category","category-chart",{type:"doughnut",
-  data:{labels:breakdown.map(item=>item.category),datasets:[{data:breakdown.map(item=>item.cents),backgroundColor:colors,borderWidth:0,hoverOffset:4}]},
+  data:{labels:breakdown.map(item=>item.category),datasets:[{data:breakdown.map(item=>item.cents),backgroundColor:colors,borderColor:theme.surface,borderWidth:breakdown.length>1?1:0,hoverOffset:4}]},
   options:{responsive:true,maintainAspectRatio:false,cutout:"72%",animation:{duration:350},
-   plugins:{legend:{display:false},tooltip:{callbacks:{label:item=>`${breakdown[item.dataIndex].category}: ${currency(item.parsed)} (${breakdown[item.dataIndex].percentage}%)`}}}},
+   plugins:{legend:{display:false},tooltip:{callbacks:{title:items=>wrapText(breakdown[items[0].dataIndex].category,Math.max(8,Math.floor(items[0].chart.width/8.5))),label:item=>`${currency(item.parsed)} (${breakdown[item.dataIndex].percentage}%)`}}}},
   plugins:[centerText]},theme);
  breakdown.forEach((item,index)=>{
-  const line=document.createElement("div");line.className="category-legend-item";const swatch=document.createElement("i");swatch.style.setProperty("--slice-color",colors[index]);const name=document.createElement("span");name.textContent=item.category;const amount=document.createElement("strong");amount.textContent=`${currency(item.cents)} · ${item.percentage}%`;line.append(swatch,name,amount);legend.append(line);
+  const line=document.createElement("li");line.className="category-legend-item";const swatch=document.createElement("i");swatch.style.setProperty("--slice-color",colors[index]);const name=document.createElement("span");name.textContent=item.category;const amount=document.createElement("strong");amount.textContent=`${currency(item.cents)} · ${item.percentage}%`;line.append(swatch,name,amount);legend.append(line);
  });
+ if(legend.scrollHeight>legend.clientHeight)legend.tabIndex=0;else legend.removeAttribute("tabindex"); // kaydırılan liste klavyeyle de kaydırılabilsin
 }
 function renderChartTables(series,year){
  const hasData=series.some(item=>item.income_cents||item.expense_cents);
@@ -613,6 +659,70 @@ async function deleteInvoicePayment(invoice,payment){
   openInvoiceDetail(invoice.id);
  }catch(error){notify(error.message);}
 }
+
+// Kategori yönetimi. Liste yenilenince satırlar yeniden kurulur; activeCategory odağın hangi satıra döneceğini bilir.
+function categoryRow(category,isLast){
+ const row=document.createElement("li"),text=document.createElement("div"),name=document.createElement("strong"),count=document.createElement("small"),actions=document.createElement("div");
+ row.dataset.id=category.id; name.textContent=category.name; count.textContent=`${numberText(category.transaction_count)} kayıt`; text.append(name,count); actions.className="category-actions";
+ for(const [label,action,handler] of [["Ad değiştir","rename",openCategoryForm],["Sil","delete",openCategoryDelete]]){
+  const button=document.createElement("button");button.type="button";button.className=`row-action ${action==="delete"?"delete":""}`;button.dataset.action=action;button.textContent=label;button.setAttribute("aria-label",`${category.name}: ${label}`);button.disabled=isLast&&action==="delete";button.addEventListener("click",()=>handler(category));actions.append(button);
+ }
+ if(isLast){const reason=document.createElement("small");reason.textContent=`Tek ${categoryTypes[category.type].toLocaleLowerCase("tr-TR")} kategorisi olduğu için silinemez.`;text.append(reason);}
+ row.append(text,actions); return row;
+}
+function renderCategoryManager(){
+ const hadFocus=$("category-lists").contains(document.activeElement);
+ for(const type of Object.keys(categoryTypes)){const list=categoriesOf(type);$(`${type}-categories`).replaceChildren(...list.map(category=>categoryRow(category,list.length===1)));}
+ if(hadFocus)focusActiveCategory();
+}
+function focusActiveCategory(){
+ if(!activeCategory||!$("category-dialog").open)return;
+ const {id,type,action}=activeCategory,button=$(`${type}-categories`).querySelector(`[data-id="${id}"] [data-action="${action}"]`);
+ (button&&!button.disabled?button:$(`category-add-${type}`)).focus();
+}
+function openCategoryForm({id=null,type,name=""}){
+ activeCategory={id,type,action:"rename"}; const kind=categoryTypes[type].toLocaleLowerCase("tr-TR"); $("category-form-title").textContent=id?"Kategorinin adını değiştir":`Yeni ${kind} kategorisi`;
+ $("category-form-hint").textContent=id?`“${name}” kategorisindeki kayıtlar yeni adla görünür.`:`Kategori, ${kind} kayıtlarında ve filtrelerde kullanılabilir.`;
+ $("category-name").value=name; $("category-form-error").textContent=""; $("category-form-dialog").showModal(); $("category-name").select();
+}
+function openCategoryDelete({id,type}){
+ activeCategory={id,type,action:"delete"}; $("category-delete-target").value=""; $("category-delete-error").textContent=""; showCategoryDelete(); $("category-delete-dialog").showModal();
+}
+function showCategoryDelete(){ // pencere açıkken kayıt sayısı değişirse yeniden çağrılır
+ const category=categoryById(activeCategory.id); if(!category){$("category-delete-dialog").close();return;}
+ const count=category.transaction_count,target=$("category-delete-target"),kind=categoryTypes[category.type].toLocaleLowerCase("tr-TR");
+ $("category-delete-copy").textContent=count?`“${category.name}” kategorisinde ${numberText(count)} kayıt var. Kategori silinmeden önce bu kayıtlar seçtiğiniz ${kind} kategorisine taşınır; tutarları ve tarihleri değişmez.`:`“${category.name}” kategorisinde kayıt yok. Kategori kalıcı olarak silinir.`;
+ fillCategorySelect(target,categoriesOf(category.type).filter(item=>item!==category),target.value); $("category-delete-move").hidden=target.disabled=!count;
+ $("category-delete-confirm").textContent=count?`${numberText(count)} kaydı taşı ve sil`:"Evet, sil";
+}
+$("categories-button").addEventListener("click",async()=>{if(await loadCategories())$("category-dialog").showModal();});
+$("category-close").addEventListener("click",()=>$("category-dialog").close());
+for(const type of Object.keys(categoryTypes))$(`category-add-${type}`).addEventListener("click",()=>openCategoryForm({type}));
+for(const name of ["category-form","category-delete"]){
+ for(const id of [`${name}-close`,`${name}-cancel`])$(id).addEventListener("click",()=>$(`${name}-dialog`).close());
+ $(`${name}-dialog`).addEventListener("close",focusActiveCategory);
+}
+$("category-form").addEventListener("submit",async event=>{
+ event.preventDefault(); const button=$("category-form-save"),{id,type}=activeCategory,name=$("category-name").value.trim(); if(button.disabled)return;
+ $("category-form-error").textContent=""; if(!name){$("category-form-error").textContent="Kategori adını girin.";$("category-name").focus();return;}
+ button.disabled=true;
+ try{
+  await api(id?`/api/categories/${id}`:"/api/categories",{method:id?"PUT":"POST",body:JSON.stringify(id?{name}:{name,type})});
+  $("category-form-dialog").close(); notify(id?"Kategorinin adı değiştirildi.":`“${name}” kategorisi eklendi.`); await loadCategories(); refreshView();
+ }catch(error){$("category-form-error").textContent=error.message;$("category-name").focus();if(error.status===404)loadCategories();}
+ finally{button.disabled=false;}
+});
+$("category-delete-form").addEventListener("submit",async event=>{
+ event.preventDefault(); const button=$("category-delete-confirm"),category=categoryById(activeCategory.id),target=categoryById($("category-delete-target").value); if(button.disabled||!category)return;
+ button.disabled=true; $("category-delete-error").textContent="";
+ try{
+  const {moved}=await api(`/api/categories/${category.id}${target?`?move_to=${target.id}`:""}`,{method:"DELETE"});
+  $("category-delete-dialog").close(); notify(moved?`“${category.name}” silindi; ${numberText(moved)} kayıt “${target.name}” kategorisine taşındı.`:`“${category.name}” kategorisi silindi.`); await loadCategories(); refreshView();
+ }catch(error){
+  $("category-delete-error").textContent=error.message; if(error.status)await loadCategories();
+  if(!$("category-delete-dialog").open)notify(error.message); // kategori başka yerde silinmiş, pencere kapandı
+ }finally{button.disabled=false;}
+});
 
 // Şifre değiştirme. Pencere her kapandığında alanlar temizlenir ve şifreler yeniden gizlenir.
 let passwordVisit=0; // yanıt beklenirken pencere kapanırsa sonuç, sonradan açılan pencereye yazılmaz

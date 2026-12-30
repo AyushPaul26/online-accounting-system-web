@@ -36,7 +36,7 @@ Mobilde kartlar ve bölümler alt alta yerleşir. Görsel uygulama aşamasında 
 ## Grafikler
 
 1. Gelir-gider karşılaştırması: Seçilen yılın 12 ayı, her ay için iki sütun. Tahsilat ve ödeme tarihine göre hesaplanır.
-2. Gider dağılımı: Seçilen ayın giderleri, kategori bazında halka grafik. Tutar ve yüzde açıklaması bulunur.
+2. Gider dağılımı: Seçilen ayın giderleri, kategori bazında halka grafik. Tutar ve yüzde açıklaması bulunur. Kategori sayısı sınırsızdır; altı ana renkten sonra aynı renklerin koyu ve açık tonları kullanılır, uzun açıklama listesi kendi içinde kayar.
 3. Kâr/zarar: Seçilen yılın aylık gelir eksi gider değerleri. Sıfır çizgisi ve negatif değerler görünür olmalıdır.
 
 Ay seçimi kategori grafiğini ve ilk üç kartı; seçimin yılı yıllık grafikleri belirler. Başlıklar gösterilen dönemi açıkça belirtir.

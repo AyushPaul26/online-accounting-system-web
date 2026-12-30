@@ -1943,7 +1943,16 @@ dialog {
   display: grid;
   gap: 10px;
   min-width: 0;
+  max-height: 290px;
+  margin: 0;
+  padding: 0;
   flex: 1;
+  overflow-y: auto; /* çok kategoride panel uzamaz, liste kendi içinde kayar */
+  list-style: none;
+}
+.category-legend:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 3px;
 }
 .category-legend-item {
   display: grid;
@@ -1961,9 +1970,7 @@ dialog {
   background: var(--slice-color);
 }
 .category-legend-item span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .category-legend-item strong {
   overflow-wrap: anywhere;
@@ -2422,6 +2429,95 @@ body.auth-page {
     scroll-behavior: auto !important;
   }
 }
+
+/* Kategoriler */
+.filters label {
+  min-width: 0;
+}
+#category-filter { /* uzun kategori adı arama kutusunu daraltmasın */
+  max-width: 190px;
+  text-overflow: ellipsis;
+}
+@media (max-width: 720px) {
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filters .search {
+    grid-column: 1/-1;
+  }
+  #category-filter {
+    max-width: none;
+  }
+}
+.transaction-table td:nth-child(2) {
+  min-width: 120px;
+  max-width: 220px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#category-form-hint,
+#category-delete-copy {
+  overflow-wrap: anywhere;
+}
+.category-dialog {
+  width: min(560px, calc(100% - 28px));
+}
+.category-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+}
+.category-section-heading h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.category-section-heading .secondary {
+  padding: 8px 12px;
+}
+.category-list {
+  margin: 10px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.category-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13px;
+}
+.category-list li > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.category-list strong {
+  font-weight: 600;
+}
+.category-list small {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+.category-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+.category-actions .row-action {
+  min-height: 36px;
+}
+.category-actions .row-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .confirm-message {
   white-space: pre-line;
 }
