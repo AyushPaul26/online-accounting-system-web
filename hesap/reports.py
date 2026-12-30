@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from flask import Blueprint, Response, jsonify, request, session
 
+from hesap.currency import BASE_CURRENCY, RATE_ONE, to_try
 from hesap.dates import today_local, validate_date
 from hesap.db import db
 from hesap.invoices import (
@@ -27,6 +28,18 @@ def csv_text(value):
     if value[:1] in ("\t", "\r", "\n") or value.lstrip()[:1] in tuple("=+-@＝＋－＠"):
         return "'" + value
     return value
+
+
+def csv_amount(cents):
+    return f"{cents // 100},{cents % 100:02}"
+
+
+def csv_foreign(row, *amounts):
+    """Cells for currency, rate and foreign amounts; only the currency is filled for lira."""
+    if row["currency"] == BASE_CURRENCY:
+        return [BASE_CURRENCY, "", *[""] * len(amounts)]
+    rate = row["exchange_rate_e4"]
+    return [row["currency"], f"{rate // RATE_ONE},{rate % RATE_ONE:04}", *map(csv_amount, amounts)]
 
 
 def attachment_header(filename):
@@ -51,12 +64,12 @@ def export_transactions_csv():
 
     output = io.StringIO()
     writer = csv.writer(output, delimiter=";")
-    writer.writerow(["Tarih", "İşlem Türü", "Kategori", "Açıklama", "Tutar (TL)"])
+    writer.writerow(["Tarih", "İşlem Türü", "Kategori", "Açıklama", "Tutar (TL)", "Para Birimi", "Kur", "Tutar (Döviz)"])
 
     for r in rows:
         type_label = "Gelir" if r["type"] == "income" else "Gider"
-        amount_tl = f"{r['amount_cents'] / 100:.2f}".replace(".", ",")
-        writer.writerow([r["transaction_date"], type_label, csv_text(r["category"]), csv_text(r["description"]), amount_tl])
+        writer.writerow([r["transaction_date"], type_label, csv_text(r["category"]), csv_text(r["description"]),
+                         csv_amount(r["amount_cents"]), *csv_foreign(r, r["foreign_cents"])])
 
     csv_data = "\ufeff" + output.getvalue()
     filename = f"hesap_islemler_{today_local().isoformat()}.csv"
@@ -85,7 +98,8 @@ def export_invoices_csv():
     writer = csv.writer(output, delimiter=";")
     writer.writerow([
         "Fatura No", "Müşteri", "Düzenleme Tarihi", "Vade Tarihi",
-        "Durum", "Toplam Tutar (TL)", "Tahsil Edilen (TL)", "İade Edilen (TL)", "Kalan Bakiye (TL)"
+        "Durum", "Toplam Tutar (TL)", "Tahsil Edilen (TL)", "İade Edilen (TL)", "Kalan Bakiye (TL)",
+        "Para Birimi", "Kur", "Toplam Tutar (Döviz)", "Tahsil Edilen (Döviz)", "İade Edilen (Döviz)", "Kalan Bakiye (Döviz)"
     ])
 
     status_labels = {
@@ -96,16 +110,11 @@ def export_invoices_csv():
     }
 
     for r in rows:
-        rem_cents = max(0, r["total_cents"] - r["paid_cents"])
-        total_tl = f"{r['total_cents'] / 100:.2f}".replace(".", ",")
-        paid_tl = f"{r['paid_cents'] / 100:.2f}".replace(".", ",")
-        refunded_tl = f"{r['refunded_cents'] / 100:.2f}".replace(".", ",")
-        rem_tl = f"{rem_cents / 100:.2f}".replace(".", ",")
-        st = status_labels.get(r["status"], r["status"])
-
+        amounts = (r["total_cents"], r["paid_cents"], r["refunded_cents"], max(0, r["total_cents"] - r["paid_cents"]))
         writer.writerow([
             csv_text(r["invoice_number"]), csv_text(r["customer_name"]), r["issue_date"], r["due_date"],
-            st, total_tl, paid_tl, refunded_tl, rem_tl
+            status_labels.get(r["status"], r["status"]),
+            *[csv_amount(to_try(cents, r["exchange_rate_e4"])) for cents in amounts], *csv_foreign(r, *amounts)
         ])
 
     csv_data = "\ufeff" + output.getvalue()

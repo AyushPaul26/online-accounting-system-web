@@ -18,6 +18,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Müşteri (`customers`) ekleme, arama, düzenleme ve silme.
 - İşletmenin ve müşterilerin adres, vergi dairesi ve vergi/T.C. kimlik numarası; her fatura ve PDF'i, kesildiği günkü bilgileri saklar.
 - Fatura (`invoices`) ve satır kalemleri (`invoice_items`) oluşturma, vade ve durum (`unpaid`, `partially_paid`, `paid`, `cancelled`) takibi.
+- TL, ABD doları, euro ve sterlin ile işlem ve fatura. Kur elle girilir; tahsilat ve iadenin kendi kuru vardır, raporlar TL karşılığıyla toplanır. Kur farkı ayrıca kaydedilmez.
 - İşletme ve yıl bazında kesintisiz artan fatura numarası (`FTR-2026-001`); ön ek İşletme Ayarları sayfasından değiştirilir.
 - Fatura detay penceresinden fatura düzenleme, iptal etme, silme ve PDF indirme (tahsilat girilmiş faturalar düzenlenemez ve silinemez).
 - Gelir-gider ve fatura listelerinin başlığındaki **CSV indir** düğmeleri (gelir-gider dışa aktarımı seçili tür ve ay filtresini uygular).
@@ -106,6 +107,8 @@ KDV oranı artık fatura yerine kaleme aittir (`invoice_items.vat_rate`). Fatura
 Kalem miktarı binde bir ölçeğinde tam sayı olarak saklanır (`invoice_items.quantity_milli`, 1500 = 1,5) ve her kalemin birimi vardır (`unit`). Eski kalemlerin miktarı aynı kalır, birimi "adet" olur; fatura tutarları değişmez.
 
 Yeni faturaların numarasını sunucu verir (`FTR-2026-001`). Eski faturaların numarası değişmez; `-2026-012` gibi biten eski numaralar o yılın sırasına sayılır ve yeni numaralar onlardan sonra gelir.
+
+Mevcut bütün işlem ve faturalar TL kabul edilir (`currency = TRY`, kur 1); tutarları değişmez.
 
 Adres ve vergi bilgisi alanları eski veritabanlarına boş olarak eklenir. Bu sürümden önce kesilmiş faturalar, düzenlenmedikçe işletmenin ve müşterinin güncel bilgilerini gösterir.
 
@@ -202,6 +205,7 @@ online-accounting-system-web/
 │   ├── categories.py        # Gelir ve gider kategorisi uçları
 │   ├── codes.py             # Kurtarma ve davet kodlarının biçimi
 │   ├── config.py            # Dosya yolları, .env ve HESAP_* ayarları
+│   ├── currency.py          # Para birimleri, kur ve TL karşılığı
 │   ├── customers.py         # Müşteri uçları
 │   ├── dates.py             # Türkiye tarihi ve ay adları
 │   ├── db.py                # Veritabanı bağlantısı ve Türkçe arama

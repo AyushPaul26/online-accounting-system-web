@@ -85,7 +85,7 @@ class InvoiceFilterTests(unittest.TestCase):
             server.csv_text(row["invoice_number"]), server.csv_text(row["customer_name"]),
             row["issue_date"], row["due_date"], STATUS_LABELS[row["status"]],
             as_tl(row["total_cents"]), as_tl(row["paid_cents"]), as_tl(row["refunded_cents"]),
-            as_tl(row["remaining_cents"]),
+            as_tl(row["remaining_cents"]), "TRY", "", "", "", "", "",
         ] for row in rows])
         return rows
 

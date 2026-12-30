@@ -255,7 +255,10 @@ def old_schema(version):
         return shorter
 
     rate_line = "    vat_rate INTEGER NOT NULL DEFAULT 0 CHECK (vat_rate IN (0, 1, 10, 20)),\n"
-    schema = without(SCHEMA, r"^    (created|updated)_by .*\n")
+    schema = without(SCHEMA, r"^    (currency TEXT .*'USD'.*|foreign_cents .*|exchange_rate_e4 .*)\n")
+    if version == 11:
+        return schema
+    schema = without(schema, r"^    (created|updated)_by .*\n")
     schema = without(schema, r"^CREATE TABLE IF NOT EXISTS business_(members|invites) \((.*\n)+?\);\n")
     schema = without(schema, r"^CREATE INDEX IF NOT EXISTS idx_business_members_user .*\n")
     schema = without(schema, r"^    business_id INTEGER REFERENCES businesses\(id\) ON DELETE SET NULL,.*\n",
@@ -301,7 +304,7 @@ class FailingConnection(sqlite3.Connection):
 
 
 class MigrationTests(unittest.TestCase):
-    VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -430,7 +433,7 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(*items)
 
     def test_interrupted_migration_changes_nothing_and_can_be_repeated(self):
-        for version in (1, 2, 6, 7, 8, 9, 10):
+        for version in (1, 2, 6, 7, 8, 9, 10, 11):
             # Oturum anahtarları rastgeledir; kullanıcısız veritabanı her seferinde aynı sonucu verir.
             path, _ = self.make_database(version, invoices=12, with_user=False)
             before = self.dump(path)

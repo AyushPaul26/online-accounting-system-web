@@ -6,10 +6,11 @@ import re
 from flask import Blueprint, jsonify, request, session
 
 from hesap.billing import load_parties, store_parties
+from hesap.currency import BASE_CURRENCY, STALE_PAGE_ERROR, limited_try, to_try, validate_currency, validate_rate
 from hesap.dates import today_local, validate_date, validate_month
 from hesap.db import MAX_INTEGER, author_columns, db, lock_for_write, search_key, search_pattern
 from hesap.pagination import load_list, requested_page
-from hesap.pdf import fmt_tl
+from hesap.pdf import fmt_money
 from hesap.security import login_required
 
 
@@ -17,6 +18,7 @@ bp = Blueprint("invoices", __name__)
 
 ALLOWED_VAT_RATES = (0, 1, 10, 20)
 MAX_INVOICE_SUBTOTAL_CENTS = 9_999_999_999_999
+MAX_ENTRY_TRY_CENTS = 99_999_999_999_999  # bir tahsilat veya iadenin TL karşılığı
 # Miktar binde bir ölçeğinde tam sayıdır: 1500 = 1,5.
 MAX_QUANTITY_MILLI = 100_000_000
 # Aynı liste schema.sql, init_db.py ve app.js içinde de vardır.
@@ -44,7 +46,7 @@ INVOICE_BALANCE_SQL = (
 )
 # as_invoice_summary bu sorgunun satırlarını bekler; WHERE ve sıralama kullanan yerde eklenir.
 INVOICE_COLUMNS = f"""i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-           i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at, i.cancelled_at, {author_columns('i')},
+           i.invoice_number, i.issue_date, i.due_date, i.status, i.currency, i.exchange_rate_e4, i.created_at, i.cancelled_at, {author_columns('i')},
            {INVOICE_BALANCE_SQL}"""
 INVOICE_TABLES = """
     FROM invoices i
@@ -125,12 +127,12 @@ def load_invoice(connection, invoice_id, business_id):
     """, (invoice_id,)).fetchall()
     vat_groups = connection.execute(_VAT_BREAKDOWN_SELECT, (invoice_id,)).fetchall()
     payments = connection.execute("""
-        SELECT id, amount_cents, payment_date, transaction_id, created_at,
+        SELECT id, amount_cents, exchange_rate_e4, payment_date, transaction_id, created_at,
                (SELECT username FROM users WHERE id = created_by) AS created_by
         FROM invoice_payments WHERE invoice_id = ? ORDER BY payment_date ASC, id ASC
     """, (invoice_id,)).fetchall()
     refunds = connection.execute("""
-        SELECT id, amount_cents, refund_date, transaction_id, created_at,
+        SELECT id, amount_cents, exchange_rate_e4, refund_date, transaction_id, created_at,
                (SELECT username FROM users WHERE id = created_by) AS created_by
         FROM invoice_refunds WHERE invoice_id = ? ORDER BY refund_date ASC, id ASC
     """, (invoice_id,)).fetchall()
@@ -153,12 +155,16 @@ def as_invoice_summary(row):
         "issue_date": row["issue_date"],
         "due_date": row["due_date"],
         "status": row["status"],
+        "currency": row["currency"],
+        "exchange_rate_e4": row["exchange_rate_e4"],
         "subtotal_cents": subtotal_cents,
         "vat_cents": total_cents - subtotal_cents,
         "total_cents": total_cents,
         "paid_cents": paid_cents,
         "refunded_cents": row["refunded_cents"],
         "remaining_cents": remaining_cents,
+        "total_try_cents": to_try(total_cents, row["exchange_rate_e4"]),
+        "remaining_try_cents": to_try(remaining_cents, row["exchange_rate_e4"]),
         "is_overdue": is_overdue,
         "created_at": row["created_at"],
         "created_by": row["created_by"],
@@ -189,6 +195,7 @@ def as_invoice_detail(row, items, vat_groups, payments, refunds, parties):
         {
             "id": p["id"],
             "amount_cents": p["amount_cents"],
+            "exchange_rate_e4": p["exchange_rate_e4"],
             "payment_date": p["payment_date"],
             "transaction_id": p["transaction_id"],
             "created_at": p["created_at"],
@@ -214,6 +221,7 @@ def validate_invoice(payload):
     due_date = payload.get("due_date")
     items = payload.get("items")
 
+    currency, rate = validate_currency(payload)
     if type(customer_id) is not int or not 0 < customer_id <= MAX_INTEGER:
         raise ValueError("Geçerli bir müşteri seçilmelidir.")
 
@@ -273,8 +281,9 @@ def validate_invoice(payload):
 
     if subtotal_cents > MAX_INVOICE_SUBTOTAL_CENTS:
         raise ValueError("Fatura ara toplamı izin verilen üst sınırı aşıyor.")
+    limited_try(subtotal_cents, rate, MAX_INVOICE_SUBTOTAL_CENTS)
 
-    return customer_id, issue_date, due_date, cleaned_items
+    return customer_id, issue_date, due_date, currency, rate, cleaned_items
 
 
 def next_invoice_number(connection, business_id, issue_date):
@@ -320,7 +329,8 @@ def get_invoice(invoice_id):
 @login_required
 def create_invoice():
     try:
-        customer_id, issue_date, due_date, items = validate_invoice(request.get_json(silent=True))
+        payload = request.get_json(silent=True)
+        customer_id, issue_date, due_date, currency, rate, items = validate_invoice(payload)
         business_id = session["business_id"]
         with db() as connection:
             lock_for_write(connection)
@@ -334,9 +344,10 @@ def create_invoice():
             # 2. Fatura ve kalemlerini transaction içinde kaydet
             inv_num = next_invoice_number(connection, business_id, issue_date)
             cursor = connection.execute("""
-                INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status, created_by)
-                VALUES (?, ?, ?, ?, ?, 'unpaid', ?)
-            """, (business_id, customer_id, inv_num, issue_date, due_date, session["user_id"]))
+                INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status,
+                                      currency, exchange_rate_e4, created_by)
+                VALUES (?, ?, ?, ?, ?, 'unpaid', ?, ?, ?)
+            """, (business_id, customer_id, inv_num, issue_date, due_date, currency, rate, session["user_id"]))
             invoice_id = cursor.lastrowid
 
             connection.executemany("""
@@ -356,17 +367,21 @@ def create_invoice():
 @login_required
 def update_invoice(invoice_id):
     try:
-        customer_id, issue_date, due_date, items = validate_invoice(request.get_json(silent=True))
+        payload = request.get_json(silent=True)
+        customer_id, issue_date, due_date, currency, rate, items = validate_invoice(payload)
         business_id = session["business_id"]
         with db() as connection:
             lock_for_write(connection)
             invoice = connection.execute("""
-                SELECT status FROM invoices WHERE id = ? AND business_id = ?
+                SELECT status, currency FROM invoices WHERE id = ? AND business_id = ?
             """, (invoice_id, business_id)).fetchone()
             if invoice is None:
                 return jsonify(error="Fatura bulunamadı."), 404
             if invoice["status"] == "cancelled":
                 return jsonify(error="İptal edilmiş faturalar güncellenemez."), 400
+
+            if invoice["currency"] != BASE_CURRENCY and "currency" not in payload:
+                return jsonify(error=STALE_PAGE_ERROR), 400
 
             # Tahsilat yapılmış faturanın kalemleri değiştirilemez (muhasebe tutarlılığı)
             payment_count = connection.execute("""
@@ -385,9 +400,9 @@ def update_invoice(invoice_id):
             # Güncelle (numara, düzenleme yılı değişse de aynı kalır)
             connection.execute("""
                 UPDATE invoices
-                SET customer_id = ?, issue_date = ?, due_date = ?, updated_by = ?
+                SET customer_id = ?, issue_date = ?, due_date = ?, currency = ?, exchange_rate_e4 = ?, updated_by = ?
                 WHERE id = ? AND business_id = ?
-            """, (customer_id, issue_date, due_date, session["user_id"], invoice_id, business_id))
+            """, (customer_id, issue_date, due_date, currency, rate, session["user_id"], invoice_id, business_id))
 
             # Kalemleri güncelle
             connection.execute("DELETE FROM invoice_items WHERE invoice_id = ?", (invoice_id,))
@@ -426,17 +441,23 @@ def cancel_invoice(invoice_id):
         confirmed = payload.get("refund_cents", 0)
         if type(confirmed) is not int or confirmed != refundable:
             return jsonify(
-                error=f"Bu faturada iade edilmemiş {fmt_tl(refundable)} tahsilat var. "
+                error=f"Bu faturada iade edilmemiş {fmt_money(refundable, invoice['currency'])} tahsilat var. "
                       "İptal etmek için bu tutarın iade edileceğini onaylayın.",
                 refund_cents=refundable,
             ), 409
         if refundable:
-            add_refund(connection, invoice, business_id, refundable, today_local().isoformat())
+            try:
+                rate, try_cents = entry_rate(payload, refundable, invoice["currency"])
+            except ValueError as error:
+                return jsonify(error=str(error)), 400
+            add_refund(connection, invoice, business_id, refundable, today_local().isoformat(), rate, try_cents)
         connection.execute("""
             UPDATE invoices SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP, updated_by = ?
             WHERE id = ? AND business_id = ?
         """, (session["user_id"], invoice_id, business_id))
-    message = f"Fatura iptal edildi; {fmt_tl(refundable)} iade gider olarak işlendi." if refundable else "Fatura iptal edildi."
+    message = "Fatura iptal edildi."
+    if refundable:
+        message = f"Fatura iptal edildi; {fmt_money(refundable, invoice['currency'])} iade gider olarak işlendi."
     return jsonify(id=invoice_id, status="cancelled", refund_cents=refundable, message=message)
 
 
@@ -475,6 +496,22 @@ def validate_money_entry(payload, label, date_field):
     if entry_date > today_local().isoformat():
         raise ValueError(f"{label} tarihi bugünden ileri olamaz.")
     return amount_cents, entry_date
+
+
+def entry_rate(payload, amount_cents, currency):
+    """Return (rate, lira equivalent) of a payment or refund, which has the rate of its own day."""
+    rate = validate_rate(payload.get("exchange_rate_e4"), currency)
+    return rate, limited_try(amount_cents, rate, MAX_ENTRY_TRY_CENTS)
+
+
+def insert_entry_transaction(connection, business_id, kind, category_id, currency, amount_cents, rate, try_cents, day, text):
+    """Add the income or expense record of a payment or refund; return its id."""
+    return connection.execute("""
+        INSERT INTO transactions (business_id, category_id, type, amount_cents, currency, foreign_cents, exchange_rate_e4,
+                                  transaction_date, description, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (business_id, category_id, kind, try_cents, currency, None if currency == BASE_CURRENCY else amount_cents, rate,
+          day, text, session["user_id"])).lastrowid
 
 
 def payment_category(connection, business_id, chosen_id):
@@ -517,24 +554,24 @@ def create_invoice_payment(invoice_id):
 
         remaining = inv["total_cents"] - inv["paid_cents"]
         if amount_cents > remaining:
-            return jsonify(error=f"Tahsilat tutarı kalan bakiyeden ({fmt_tl(remaining)}) fazla olamaz."), 400
+            return jsonify(error=f"Tahsilat tutarı kalan bakiyeden ({fmt_money(remaining, inv['currency'])}) fazla olamaz."), 400
 
         try:
+            rate, try_cents = entry_rate(payload, amount_cents, inv["currency"])
             income_category_id = payment_category(connection, business_id, payload.get("category_id"))
         except ValueError as error:
             return jsonify(error=str(error)), 400
 
         tx_desc = f"Tahsilat: #{inv['invoice_number']} - {inv['customer_name']}"
-        tx_cursor = connection.execute("""
-            INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description, created_by)
-            VALUES (?, ?, 'income', ?, ?, ?, ?)
-        """, (business_id, income_category_id, amount_cents, payment_date, tx_desc, session["user_id"]))
-        transaction_id = tx_cursor.lastrowid
+        transaction_id = insert_entry_transaction(
+            connection, business_id, "income", income_category_id, inv["currency"], amount_cents, rate, try_cents,
+            payment_date, tx_desc)
 
         p_cursor = connection.execute("""
-            INSERT INTO invoice_payments (business_id, invoice_id, amount_cents, payment_date, transaction_id, created_by)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (business_id, invoice_id, amount_cents, payment_date, transaction_id, session["user_id"]))
+            INSERT INTO invoice_payments (business_id, invoice_id, amount_cents, exchange_rate_e4, payment_date,
+                                          transaction_id, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (business_id, invoice_id, amount_cents, rate, payment_date, transaction_id, session["user_id"]))
         payment_id = p_cursor.lastrowid
 
         new_paid_total = inv["paid_cents"] + amount_cents
@@ -547,6 +584,8 @@ def create_invoice_payment(invoice_id):
         "payment_id": payment_id,
         "invoice_id": invoice_id,
         "amount_cents": amount_cents,
+        "exchange_rate_e4": rate,
+        "try_cents": try_cents,
         "payment_date": payment_date,
         "transaction_id": transaction_id,
         "invoice_status": new_status,
@@ -620,17 +659,16 @@ def refund_category(connection, business_id):
     ).lastrowid
 
 
-def add_refund(connection, invoice, business_id, amount_cents, refund_date):
+def add_refund(connection, invoice, business_id, amount_cents, refund_date, rate, try_cents):
     """Store a refund and its expense record; return (refund id, transaction id)."""
-    transaction_id = connection.execute("""
-        INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description, created_by)
-        VALUES (?, ?, 'expense', ?, ?, ?, ?)
-    """, (business_id, refund_category(connection, business_id), amount_cents, refund_date,
-          f"İade: #{invoice['invoice_number']} - {invoice['customer_name']}", session["user_id"])).lastrowid
+    transaction_id = insert_entry_transaction(
+        connection, business_id, "expense", refund_category(connection, business_id), invoice["currency"], amount_cents,
+        rate, try_cents, refund_date, f"İade: #{invoice['invoice_number']} - {invoice['customer_name']}")
     refund_id = connection.execute("""
-        INSERT INTO invoice_refunds (business_id, invoice_id, amount_cents, refund_date, transaction_id, created_by)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (business_id, invoice["id"], amount_cents, refund_date, transaction_id, session["user_id"])).lastrowid
+        INSERT INTO invoice_refunds (business_id, invoice_id, amount_cents, exchange_rate_e4, refund_date,
+                                     transaction_id, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (business_id, invoice["id"], amount_cents, rate, refund_date, transaction_id, session["user_id"])).lastrowid
     return refund_id, transaction_id
 
 
@@ -656,17 +694,24 @@ def create_invoice_refund(invoice_id):
         if refundable <= 0:
             return jsonify(error="Bu faturada iade edilecek tahsilat yok."), 400
         if amount_cents > refundable:
-            return jsonify(error=f"İade tutarı iade edilebilir tahsilattan ({fmt_tl(refundable)}) fazla olamaz."), 400
+            return jsonify(error=f"İade tutarı iade edilebilir tahsilattan ({fmt_money(refundable, invoice['currency'])}) fazla olamaz."), 400
         first_payment = connection.execute(
             "SELECT MIN(payment_date) FROM invoice_payments WHERE invoice_id = ?", (invoice_id,)).fetchone()[0]
         if refund_date < first_payment:
             return jsonify(error="İade tarihi ilk tahsilat tarihinden önce olamaz."), 400
-        refund_id, transaction_id = add_refund(connection, invoice, business_id, amount_cents, refund_date)
+        try:
+            rate, try_cents = entry_rate(payload, amount_cents, invoice["currency"])
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        refund_id, transaction_id = add_refund(
+            connection, invoice, business_id, amount_cents, refund_date, rate, try_cents)
 
     return jsonify({
         "refund_id": refund_id,
         "invoice_id": invoice_id,
         "amount_cents": amount_cents,
+        "exchange_rate_e4": rate,
+        "try_cents": try_cents,
         "refund_date": refund_date,
         "transaction_id": transaction_id,
         "message": "İade kaydedildi ve mali hareketlere gider olarak işlendi.",

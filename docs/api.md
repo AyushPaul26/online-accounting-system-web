@@ -76,7 +76,10 @@ erDiagram
         INTEGER business_id FK
         INTEGER category_id FK
         TEXT type "income | expense"
-        INTEGER amount_cents
+        INTEGER amount_cents "her zaman TL karşılığı"
+        TEXT currency "TRY | USD | EUR | GBP"
+        INTEGER foreign_cents "TL kayıtta NULL"
+        INTEGER exchange_rate_e4 "on binde bir: 325000 = 32,50 TL"
         TEXT transaction_date "YYYY-MM-DD"
         TEXT description
         INTEGER created_by FK
@@ -103,6 +106,8 @@ erDiagram
         TEXT issue_date "YYYY-MM-DD"
         TEXT due_date "YYYY-MM-DD"
         TEXT status "unpaid | partially_paid | paid | cancelled"
+        TEXT currency "TRY | USD | EUR | GBP"
+        INTEGER exchange_rate_e4 "on binde bir: 325000 = 32,50 TL"
         TEXT cancelled_at "NULL olabilir"
         INTEGER created_by FK
         INTEGER updated_by FK
@@ -111,7 +116,8 @@ erDiagram
         INTEGER id PK
         INTEGER business_id FK
         INTEGER invoice_id FK
-        INTEGER amount_cents
+        INTEGER amount_cents "faturanın para biriminde"
+        INTEGER exchange_rate_e4 "on binde bir: 325000 = 32,50 TL"
         TEXT refund_date "YYYY-MM-DD"
         INTEGER transaction_id FK "gider kaydı"
         INTEGER created_by FK
@@ -143,7 +149,8 @@ erDiagram
         INTEGER id PK
         INTEGER business_id FK
         INTEGER invoice_id FK
-        INTEGER amount_cents
+        INTEGER amount_cents "faturanın para biriminde"
+        INTEGER exchange_rate_e4 "on binde bir: 325000 = 32,50 TL"
         TEXT payment_date "YYYY-MM-DD"
         INTEGER transaction_id FK
         INTEGER created_by FK
@@ -156,6 +163,11 @@ erDiagram
 
 - **Temel Adres (Base URL):** `http://127.0.0.1:5500`
 - **Veri Biçimi:** İstek ve yanıt gövdeleri `Content-Type: application/json` biçimindedir.
+- **Para Birimi ve Kur:** İşlem ve faturalar `TRY`, `USD`, `EUR` veya `GBP` olabilir. Kuru kullanıcı girer; uygulama hiçbir dış servisten kur almaz.
+  - `exchange_rate_e4`, 1 birimin TL karşılığının on binde bir ölçeğindeki tam sayı halidir: `325000` = 32,50 TL. Dövizde zorunludur (`1`–`100000000`); TL'de gönderilmez veya `10000` olur.
+  - TL karşılığı = tutar × kur, tam kuruşa **yarım yukarı** yuvarlanır. 1 kuruşun altında kalan veya üst sınırı aşan karşılık `400` döner.
+  - Raporlar, pano ve grafikler yalnızca TL karşılıklarını toplar. Bekleyen alacak, kalan bakiyenin **fatura kuruyla** karşılığıdır; tahsilat ve iade **kendi kurlarıyla** gelir ve gider olur. Aradaki kur farkı için ayrıca kayıt oluşturulmaz.
+  - `currency` verilmezse kayıt TL'dir. Döviz cinsinden bir kayıt `currency` olmadan güncellenmek istenirse `400` döner; böylece önbellekte kalmış eski bir arayüz dövizi TL'ye çeviremez.
 - **Kimlik Doğrulama:** `register`, `login`, `recover` ve `logout` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme üyeliği ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. kullanıcı işletmeden çıkarılmışsa veya şifre başka bir oturumdan değiştirilmiş ya da kurtarma koduyla yenilenmişse) oturum temizlenir ve `401 Unauthorized` döner:
   ```json
   { "error": "Oturum açmanız gerekiyor." }
@@ -340,6 +352,9 @@ Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (e
       "id": 12,
       "type": "income",
       "cents": 1500000,
+      "currency": "TRY",
+      "foreign_cents": null,
+      "exchange_rate_e4": 10000,
       "date": "2026-11-05",
       "category": "Hizmet geliri",
       "description": "Web tasarım projesi",
@@ -348,6 +363,8 @@ Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (e
     }
   ]
   ```
+`cents` her zaman TL karşılığıdır. Döviz kaydında `foreign_cents` kendi birimindeki tutardır ([para birimi ve kur](#2-genel-api-kuralları)).
+
 Bir fatura tahsilatından oluşan gelir ve iadesinden oluşan gider kayıtlarında ayrıca `"invoice_id": 7` alanı bulunur (kayıt **kilitlidir**, aşağıya bakın).
 
 ### `POST /api/transactions`
@@ -360,6 +377,18 @@ Yeni gelir veya gider ekler. `category`, işletmenin o türdeki kategorilerinden
     "date": "2026-11-08",
     "category": "Kira",
     "description": "Kasım ayı ofis kirası"
+  }
+  ```
+- **Döviz:** `cents` yerine tutar ve kur gönderilir; `cents` değerini sunucu hesaplar (burada `326625`):
+  ```json
+  {
+    "type": "expense",
+    "currency": "USD",
+    "foreign_cents": 10050,
+    "exchange_rate_e4": 325000,
+    "date": "2026-11-08",
+    "category": "Kira",
+    "description": "Sunucu kirası"
   }
   ```
 - **Başarılı Yanıt (`201 Created`):** Eklenen işlem nesnesini döner.
@@ -390,7 +419,7 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 CSV metnini okur, her satırı denetler ve sonucu döner; hiçbir kayıt eklemez.
 - **İstek Gövdesi:** `{ "csv": "Tarih;İşlem Türü;Kategori;Açıklama;Tutar (TL)\n31.01.2026;Gelir;Hizmet geliri;Satış;1.234,50" }`
 - **Dosya:** İlk dolu satır başlıktır; sütun sırası serbesttir, tanınmayan sütunlar yok sayılır. Ayırıcı `;`, `,` veya sekme olabilir. En fazla 5.000 kayıt.
-  - İşlem: `Tarih` (`2026-01-31` veya `31.01.2026`), `İşlem Türü` (`Gelir` / `Gider`), `Kategori` (işletmede tanımlı olmalı), `Açıklama`, `Tutar (TL)` (`1.234,50` veya `1234.50`). `GET /api/reports/transactions/export` dosyası doğrudan kullanılabilir.
+  - İşlem: `Tarih` (`2026-01-31` veya `31.01.2026`), `İşlem Türü` (`Gelir` / `Gider`), `Kategori` (işletmede tanımlı olmalı), `Açıklama`, `Tutar (TL)` (`1.234,50` veya `1234.50`). Döviz satırı için ayrıca `Para Birimi`, `Kur` (`32,5`) ve `Tutar (Döviz)` gerekir; bu satırda `Tutar (TL)` okunmaz, kurdan hesaplanır. `GET /api/reports/transactions/export` dosyası doğrudan kullanılabilir.
   - Müşteri: `Ad Soyad / Ünvan` (zorunlu), `E-posta`, `Telefon`, `Adres`, `Vergi Dairesi`, `Vergi No`.
 - **Başarılı Yanıt (`200 OK`):** `record`, kaydetme ucuna gönderilecek nesnedir; hatalı satırda `null` olur ve `error` nedenini yazar.
   ```json
@@ -534,12 +563,16 @@ Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden e
       "issue_date": "2026-10-01",
       "due_date": "2026-10-15",
       "status": "partially_paid",
+      "currency": "TRY",
+      "exchange_rate_e4": 10000,
       "subtotal_cents": 5000000,
       "vat_cents": 850000,
       "total_cents": 5850000,
       "paid_cents": 2000000,
       "refunded_cents": 0,
       "remaining_cents": 3850000,
+      "total_try_cents": 5850000,
+      "remaining_try_cents": 3850000,
       "is_overdue": true,
       "created_at": "2026-11-09 15:40:00",
       "cancelled_at": null
@@ -548,7 +581,7 @@ Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden e
   ```
 
 ### `GET /api/invoices/<id>`
-Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) (`vat_breakdown`), tahsilat (`payments`) ve iade (`refunds`: `id`, `amount_cents`, `refund_date`, `transaction_id`, `created_at`, `created_by`) geçmişini ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
+Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) (`vat_breakdown`), tahsilat (`payments`) ve iade (`refunds`: `id`, `amount_cents`, `exchange_rate_e4`, `refund_date`, `transaction_id`, `created_at`, `created_by`) geçmişini ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   {
@@ -559,12 +592,16 @@ Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) 
     "issue_date": "2026-10-01",
     "due_date": "2026-10-15",
     "status": "partially_paid",
+    "currency": "TRY",
+    "exchange_rate_e4": 10000,
     "subtotal_cents": 5000000,
     "vat_cents": 850000,
     "total_cents": 5850000,
     "paid_cents": 2000000,
     "refunded_cents": 0,
     "remaining_cents": 3850000,
+    "total_try_cents": 5850000,
+    "remaining_try_cents": 3850000,
     "is_overdue": true,
     "cancelled_at": null,
     "items": [
@@ -595,6 +632,7 @@ Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) 
       {
         "id": 1,
         "amount_cents": 2000000,
+        "exchange_rate_e4": 10000,
         "payment_date": "2026-10-10",
         "transaction_id": 84,
         "created_at": "2026-11-09 15:41:00"
@@ -619,7 +657,7 @@ Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) 
   ```
 
 #### Fatura Tutarları ve KDV
-KDV oranı kaleme aittir; bir faturada farklı oranlar bulunabilir. Tutarları sunucu hesaplar:
+KDV oranı kaleme aittir; bir faturada farklı oranlar bulunabilir. Kalem, KDV, toplam, tahsilat ve iade tutarları faturanın para birimindedir; yalnızca `*_try_cents` alanları fatura kuruyla TL karşılığıdır. Tutarları sunucu hesaplar:
 - `items[].total_cents`: Kalemin **KDV hariç** tutarı (miktar × birim fiyat). Her kalem ayrı ayrı tam kuruşa **yarım yukarı** yuvarlanır: 1,5 × 3,33 TL = 4,995 → 5,00 TL.
 - `subtotal_cents`: Kalemlerin KDV hariç toplamı. `total_cents` = `subtotal_cents` + `vat_cents`.
 - `vat_cents`: Aynı orandaki kalemlerin tutarları toplanır ve KDV her oran için **bir kez**, tam kuruşa **yarım yukarı** yuvarlanarak hesaplanır; sonuç bu tutarların toplamıdır. Örneğin 1050 kuruşun %1'i 11 kuruştur; %20'lik 2 kuruşluk üç kalemin KDV'si 1 kuruştur (6 × %20 = 1,2).
@@ -666,6 +704,7 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
     ]
   }
   ```
+  - `currency` ve `exchange_rate_e4` isteğe bağlıdır; verilmezse fatura TL'dir. Örneğin `"currency": "USD", "exchange_rate_e4": 325000`. Ayrıntılar: [para birimi ve kur](#2-genel-api-kuralları).
   - `invoice_number` gönderilemez (`400`); [numarayı sunucu verir](#fatura-numarası).
   - `quantity_milli` miktarın binde bir ölçeğindeki tam sayı halidir: `1500` = 1,5; `1` = 0,001. En çok `100000000` (100.000) olabilir; verilmezse `1000` (1) kabul edilir. Ondalıklı sayı ve metin `400` döner.
   - `unit` şunlardan biridir: `adet`, `saat`, `gün`, `ay`, `kg`, `gram`, `litre`, `metre`, `m²`, `paket`. Verilmezse `adet` kabul edilir.
@@ -685,6 +724,7 @@ Faturayı iptal eder (`cancelled`, `200 OK`) ve zamanı `cancelled_at` alanına 
   ```json
   { "refund_cents": 12000 }
   ```
+- Döviz faturasında iade varsa bugünkü kur da (`exchange_rate_e4`) zorunludur.
 - Gövde yoksa `refund_cents` `0` sayılır; tahsilatı olmayan fatura gövdesiz iptal edilebilir.
 - **Çakışma (`409 Conflict`):** Onaylanan tutar güncel tutardan farklıysa hiçbir şey değişmez. Yanıttaki `refund_cents` onaylanması gereken tutardır.
 
@@ -701,6 +741,7 @@ Faturaya tahsilat ekler. **Otomatik olarak `transactions` tablosuna `income` (ge
     "category_id": 1
   }
   ```
+  - `amount_cents` faturanın para birimindedir. Döviz faturasında tahsilat gününün kuru (`exchange_rate_e4`) zorunludur; gelir kaydı bu kurla TL'ye çevrilir.
   - `category_id` isteğe bağlıdır: gelir kaydının yazılacağı kategori. İşletmenin gelir kategorisi değilse `400` döner. Verilmezse `Hizmet geliri`, o yoksa en eski gelir kategorisi kullanılır; işletmenin hiç gelir kategorisi yoksa `400` döner.
 - **Başarılı Yanıt (`201 Created`):**
   ```json
@@ -708,6 +749,8 @@ Faturaya tahsilat ekler. **Otomatik olarak `transactions` tablosuna `income` (ge
     "payment_id": 5,
     "invoice_id": 7,
     "amount_cents": 1500000,
+    "exchange_rate_e4": 10000,
+    "try_cents": 1500000,
     "payment_date": "2026-11-09",
     "transaction_id": 89,
     "invoice_status": "paid",
@@ -735,9 +778,10 @@ Tahsil edilen paranın tamamını veya bir kısmını iade eder. İade, tarihind
   ```json
   { "amount_cents": 5000, "refund_date": "2026-11-12" }
   ```
+  - Döviz faturasında iade gününün kuru (`exchange_rate_e4`) zorunludur; gider kaydı bu kurla TL'ye çevrilir.
   - Tutar, tahsil edilen ile daha önce iade edilenin farkını aşamaz.
   - Tarih ilk tahsilattan önce veya bugünden ileri olamaz.
-- **Başarılı Yanıt (`201 Created`):** `refund_id`, `invoice_id`, `amount_cents`, `refund_date`, `transaction_id`, `message`.
+- **Başarılı Yanıt (`201 Created`):** `refund_id`, `invoice_id`, `amount_cents`, `exchange_rate_e4`, `try_cents`, `refund_date`, `transaction_id`, `message`.
 
 ### `DELETE /api/invoices/<id>/refunds/<refund_id>`
 Hatalı girilen iadeyi ve gider kaydını birlikte siler (`200 OK`).
@@ -796,6 +840,7 @@ Hatalı girilen iadeyi ve gider kaydını birlikte siler (`200 OK`).
     }
   }
   ```
+Bütün tutarlar TL'dir. Tek istisna `pending_invoices[].remaining_cents`: faturanın kendi para birimindedir ve birim `currency` alanındadır.
 
 ---
 
@@ -812,3 +857,5 @@ Hatalı girilen iadeyi ve gider kaydını birlikte siler (`200 OK`).
 Özet dönemi en fazla 24 ay olabilir; `date_from` ve `date_to` birlikte verilir, geçersiz dönemde `400` döner. `monthly_series` dönemin aylarını içerir; dönem tek bir tam aysa karşılaştırma için o yılın 12 ayı döner.
 
 CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, kategori, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.
+
+`(TL)` sütunları TL karşılığıdır (faturalarda fatura kuruyla). `Para Birimi`, `Kur` ve `(Döviz)` sütunları sondadır; TL kayıtlarda `Kur` ve `(Döviz)` boştur. Fatura PDF'i faturanın para birimindedir; döviz faturasında kur ve genel toplamın TL karşılığı da yazılır.

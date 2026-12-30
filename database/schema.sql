@@ -58,7 +58,10 @@ CREATE TABLE IF NOT EXISTS transactions (
     business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
     category_id INTEGER NOT NULL,
     type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
-    amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), -- her zaman TL karşılığı; raporlar bunu toplar
+    currency TEXT NOT NULL DEFAULT 'TRY' CHECK (currency IN ('TRY', 'USD', 'EUR', 'GBP')),
+    foreign_cents INTEGER CHECK (CASE WHEN currency = 'TRY' THEN foreign_cents IS NULL ELSE COALESCE(foreign_cents, 0) > 0 END),
+    exchange_rate_e4 INTEGER NOT NULL DEFAULT 10000 CHECK (exchange_rate_e4 > 0), -- on binde bir: 325000 = 32,50 TL
     transaction_date TEXT NOT NULL CHECK (
         length(transaction_date) = 10 AND
         transaction_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
@@ -102,6 +105,8 @@ CREATE TABLE IF NOT EXISTS invoices (
     due_date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'unpaid'
         CHECK (status IN ('unpaid', 'partially_paid', 'paid', 'cancelled')),
+    currency TEXT NOT NULL DEFAULT 'TRY' CHECK (currency IN ('TRY', 'USD', 'EUR', 'GBP')), -- kalem, tahsilat ve iade tutarları da bu birimdedir
+    exchange_rate_e4 INTEGER NOT NULL DEFAULT 10000 CHECK (exchange_rate_e4 > 0),
     cancelled_at TEXT, -- NULL: iptal edilmedi veya bu sütundan önce iptal edildi
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -151,6 +156,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
     invoice_id INTEGER NOT NULL,
     amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    exchange_rate_e4 INTEGER NOT NULL DEFAULT 10000 CHECK (exchange_rate_e4 > 0), -- tahsilat günündeki kur
     payment_date TEXT NOT NULL,
     transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -165,6 +171,7 @@ CREATE TABLE IF NOT EXISTS invoice_refunds (
     business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
     invoice_id INTEGER NOT NULL,
     amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    exchange_rate_e4 INTEGER NOT NULL DEFAULT 10000 CHECK (exchange_rate_e4 > 0), -- iade günündeki kur
     refund_date TEXT NOT NULL,
     transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,

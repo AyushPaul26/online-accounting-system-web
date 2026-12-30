@@ -311,7 +311,7 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertNotIn("invoice_number", payload)  # numarayı sunucu verir
         self.assertNotIn("vat_rate", payload)  # sunucu fatura düzeyindeki oranı reddeder
         self.assertNotIn("invoice.vat_rate", APP_JS)
-        self.assertIn("vatLines(invoice.vat_breakdown)", APP_JS)
+        self.assertIn("vatLines(invoice.vat_breakdown,code)", APP_JS)
 
     def test_quantity_units_match_the_api(self):
         units = re.search(r"const quantityUnits = (\[[^\]]+\]);", APP_JS).group(1)

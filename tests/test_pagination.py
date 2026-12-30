@@ -184,7 +184,7 @@ class TransactionFilterTests(PaginationCase):
             lines = list(csv.reader(io.StringIO(res.data.decode("utf-8-sig"), newline=""), delimiter=";"))
             self.assertEqual(lines[1:], [[
                 row["date"], {"income": "Gelir", "expense": "Gider"}[row["type"]], server.csv_text(row["category"]),
-                server.csv_text(row["description"]), as_tl(row["cents"]),
+                server.csv_text(row["description"]), as_tl(row["cents"]), "TRY", "", "",
             ] for row in rows])
 
     def test_empty_parameters_are_ignored(self):

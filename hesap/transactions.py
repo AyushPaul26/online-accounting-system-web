@@ -5,6 +5,7 @@ import re
 
 from flask import Blueprint, jsonify, request, session
 
+from hesap.currency import BASE_CURRENCY, STALE_PAGE_ERROR, limited_try, validate_currency
 from hesap.dates import validate_date, validate_month
 from hesap.db import author_columns, db, lock_for_write, search_pattern
 from hesap.pagination import load_list, requested_page
@@ -12,6 +13,8 @@ from hesap.security import login_required
 
 
 bp = Blueprint("transactions", __name__)
+
+MAX_TRANSACTION_CENTS = 99_999_999_999
 
 LOCKED_TRANSACTION_MESSAGES = {
     "payment": "Bu gelir kaydı bir fatura tahsilatından oluşturuldu. "
@@ -21,7 +24,7 @@ LOCKED_TRANSACTION_MESSAGES = {
 }
 
 # as_record bu sütunları bekler; liste ve CSV aynı tabloları, filtreyi ve sırayı kullanır.
-TRANSACTION_COLUMNS = f"""t.id, t.type, t.amount_cents, t.transaction_date,
+TRANSACTION_COLUMNS = f"""t.id, t.type, t.amount_cents, t.currency, t.foreign_cents, t.exchange_rate_e4, t.transaction_date,
            t.description, c.name AS category, COALESCE(ip.invoice_id, ir.invoice_id) AS invoice_id,
            {author_columns('t')}"""
 TRANSACTION_TABLES = """
@@ -80,6 +83,7 @@ def transaction_filter(args, business_id):
 def as_record(row):
     record = {
         "id": row["id"], "type": row["type"], "cents": row["amount_cents"],
+        "currency": row["currency"], "foreign_cents": row["foreign_cents"], "exchange_rate_e4": row["exchange_rate_e4"],
         "date": row["transaction_date"], "category": row["category"],
         "description": row["description"], "created_by": row["created_by"], "updated_by": row["updated_by"],
     }
@@ -89,6 +93,7 @@ def as_record(row):
 
 
 def validate(payload):
+    """Return the values that ``insert_transaction`` stores; ``cents`` becomes the lira equivalent of a foreign amount."""
     if not isinstance(payload, dict):
         raise ValueError("İstek gövdesi geçersiz.")
     kind = payload.get("type")
@@ -102,14 +107,23 @@ def validate(payload):
         raise ValueError("Açıklama 1–150 karakter olmalıdır.")
     if not isinstance(category, str) or not category.strip():
         raise ValueError("Kategori geçersiz.")
-    if type(cents) is not int or not 0 < cents <= 99_999_999_999:
-        raise ValueError("Tutar pozitif ve geçerli olmalıdır.")
+    currency, rate = validate_currency(payload)
+    foreign_cents = payload.get("foreign_cents")
+    if currency == BASE_CURRENCY:
+        if foreign_cents is not None:
+            raise ValueError("TL kayıtlarda döviz tutarı olamaz.")
+        if type(cents) is not int or not 0 < cents <= MAX_TRANSACTION_CENTS:
+            raise ValueError("Tutar pozitif ve geçerli olmalıdır.")
+    else:
+        if type(foreign_cents) is not int or not 0 < foreign_cents <= MAX_TRANSACTION_CENTS:
+            raise ValueError("Döviz tutarı pozitif ve geçerli olmalıdır.")
+        cents = limited_try(foreign_cents, rate, MAX_TRANSACTION_CENTS)
     try:
         if not isinstance(tx_date, str) or date.fromisoformat(tx_date).isoformat() != tx_date:
             raise ValueError
     except ValueError:
         raise ValueError("Tarih YYYY-AA-GG biçiminde olmalıdır.") from None
-    return kind, cents, tx_date, category.strip(), description.strip()
+    return kind, cents, tx_date, category.strip(), description.strip(), currency, foreign_cents, rate
 
 
 def category_id(connection, business_id, kind, category):
@@ -124,18 +138,20 @@ def category_id(connection, business_id, kind, category):
 
 def insert_transaction(connection, business_id, values):
     """Store what ``validate`` returned; return the new id. Raises ValueError for an unknown category."""
-    kind, cents, tx_date, category, description = values
+    kind, cents, tx_date, category, description, *money = values
     return connection.execute("""
         INSERT INTO transactions
-            (business_id, category_id, type, amount_cents, transaction_date, description, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+            (business_id, category_id, type, amount_cents, transaction_date, description,
+             currency, foreign_cents, exchange_rate_e4, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (business_id, category_id(connection, business_id, kind, category), kind, cents, tx_date, description,
-          session["user_id"])).lastrowid
+          *money, session["user_id"])).lastrowid
 
 
-def find_transaction(connection, transaction_id):
+def find_transaction(connection, transaction_id, business_id):
     return connection.execute(
-        f"SELECT {TRANSACTION_COLUMNS} {TRANSACTION_TABLES} WHERE t.id = ?", (transaction_id,)).fetchone()
+        f"SELECT {TRANSACTION_COLUMNS} {TRANSACTION_TABLES} WHERE t.id = ? AND t.business_id = ?",
+        (transaction_id, business_id)).fetchone()
 
 
 def locked_message(connection, transaction_id, business_id):
@@ -169,7 +185,7 @@ def create_transaction():
         with db() as connection:
             lock_for_write(connection)  # kategori, kayıt yazılana kadar silinemesin
             record_id = insert_transaction(connection, session["business_id"], values)
-            row = find_transaction(connection, record_id)
+            row = find_transaction(connection, record_id, session["business_id"])
         return jsonify(as_record(row)), 201
     except ValueError as error:
         return jsonify(error=str(error)), 400
@@ -179,22 +195,26 @@ def create_transaction():
 @login_required
 def update_transaction(transaction_id):
     try:
-        kind, cents, tx_date, category, description = validate(request.get_json(silent=True))
+        payload = request.get_json(silent=True)
+        kind, cents, tx_date, category, description, *money = validate(payload)
         with db() as connection:
             lock_for_write(connection)  # kategori, kayıt yazılana kadar silinemesin
             business_id = session["business_id"]
             locked = locked_message(connection, transaction_id, business_id)
             if locked:
                 return jsonify(error=locked), 409
+            stored = find_transaction(connection, transaction_id, business_id)
+            if stored and stored["currency"] != BASE_CURRENCY and "currency" not in payload:
+                return jsonify(error=STALE_PAGE_ERROR), 400
             cat_id = category_id(connection, business_id, kind, category)
             cursor = connection.execute("""
                 UPDATE transactions SET category_id=?, type=?, amount_cents=?, transaction_date=?,
-                    description=?, updated_at=CURRENT_TIMESTAMP, updated_by=?
+                    description=?, currency=?, foreign_cents=?, exchange_rate_e4=?, updated_at=CURRENT_TIMESTAMP, updated_by=?
                 WHERE id=? AND business_id=?
-            """, (cat_id, kind, cents, tx_date, description, session["user_id"], transaction_id, business_id))
+            """, (cat_id, kind, cents, tx_date, description, *money, session["user_id"], transaction_id, business_id))
             if cursor.rowcount == 0:
                 return jsonify(error="İşlem bulunamadı."), 404
-            row = find_transaction(connection, transaction_id)
+            row = find_transaction(connection, transaction_id, business_id)
         return jsonify(as_record(row))
     except ValueError as error:
         return jsonify(error=str(error)), 400

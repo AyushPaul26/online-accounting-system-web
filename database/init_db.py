@@ -292,11 +292,33 @@ def _add_members(connection: sqlite3.Connection) -> None:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER REFERENCES users(id) ON DELETE SET NULL")
 
 
+# Eski kayıtların hepsi TL'dir: varsayılan değerler doğrudur.
+_CURRENCY = "currency TEXT NOT NULL DEFAULT 'TRY' CHECK (currency IN ('TRY', 'USD', 'EUR', 'GBP'))"
+_RATE = "exchange_rate_e4 INTEGER NOT NULL DEFAULT 10000 CHECK (exchange_rate_e4 > 0)"
+_FOREIGN = ("foreign_cents INTEGER CHECK (CASE WHEN currency = 'TRY' THEN foreign_cents IS NULL "
+            "ELSE COALESCE(foreign_cents, 0) > 0 END)")
+CURRENCY_COLUMNS = {
+    "transactions": (_CURRENCY, _FOREIGN, _RATE), "invoices": (_CURRENCY, _RATE),
+    "invoice_payments": (_RATE,), "invoice_refunds": (_RATE,),
+}
+
+
+def _add_currencies(connection: sqlite3.Connection) -> None:
+    """Add currency and exchange rate columns; every existing amount is in lira."""
+    for table, definitions in CURRENCY_COLUMNS.items():
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        for definition in definitions:
+            if columns and definition.split()[0] not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {definition}")
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
 
     Everything happens in one transaction that the caller commits; after an
     error or a crash the file is as it was before.
+
+    v12: currency, exchange rate and foreign amount columns; existing records are in lira.
 
     v11: ``business_members`` and ``business_invites``; a business can have several
     users. ``created_by`` and ``updated_by`` stay NULL for older records.
@@ -339,6 +361,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
         _add_invoice_counters(connection)
         _add_refunds(connection)
         _add_members(connection)
+        _add_currencies(connection)
     except BaseException:
         if owns_transaction:
             connection.rollback()

@@ -255,7 +255,7 @@ class CsvFormulaInjectionTests(unittest.TestCase):
         expected = {"'" + text for text in self.DANGEROUS} | {"Normal Müşteri"}
         self.assertEqual({row[0] for row in rows}, expected)
         self.assertEqual({row[1] for row in rows}, expected)
-        self.assertEqual({tuple(row[5:]) for row in rows}, {("50,00", "0,00", "0,00", "50,00")})
+        self.assertEqual({tuple(row[5:]) for row in rows}, {("50,00", "0,00", "0,00", "50,00", "TRY", "", "", "", "", "")})
 
     def test_control_characters_and_leading_spaces_are_neutralized(self):
         for text in ("\t=1+1", "\r=1+1", "\n=1+1", "  =1+1", "\tmetin"):

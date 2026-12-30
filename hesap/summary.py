@@ -4,6 +4,7 @@ from calendar import monthrange
 
 from flask import Blueprint, jsonify, request, session
 
+from hesap.currency import to_try
 from hesap.dates import MONTH_NAMES_TR, date_text, today_local
 from hesap.db import db
 from hesap.invoices import INVOICE_BALANCE_SQL, INVOICE_SELECT
@@ -62,7 +63,7 @@ def load_report(connection, business_id, date_from, date_to, today):
 
     # 2. Bekleyen Tahsilatlar (Bugün itibarıyla tüm ödeme bekleyen faturaların toplam bakiyesi)
     pending_rows = connection.execute(f"""
-        SELECT i.due_date, {INVOICE_BALANCE_SQL}
+        SELECT i.due_date, i.exchange_rate_e4, {INVOICE_BALANCE_SQL}
         FROM invoices i
         WHERE i.business_id = ? AND i.status IN ('unpaid', 'partially_paid')
     """, (business_id,)).fetchall()
@@ -70,7 +71,7 @@ def load_report(connection, business_id, date_from, date_to, today):
     pending_receivables_cents = 0
     overdue_receivables_cents = 0
     for p in pending_rows:
-        remaining = max(0, p["total_cents"] - p["paid_cents"])
+        remaining = to_try(max(0, p["total_cents"] - p["paid_cents"]), p["exchange_rate_e4"])
         pending_receivables_cents += remaining
         if p["due_date"] < today_iso:
             overdue_receivables_cents += remaining
@@ -119,6 +120,7 @@ def load_report(connection, business_id, date_from, date_to, today):
             "customer_name": pir["customer_name"],
             "due_date": pir["due_date"],
             "status": pir["status"],
+            "currency": pir["currency"],
             "remaining_cents": rem,
             "is_overdue": pir["due_date"] < today_iso,
         })

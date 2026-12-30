@@ -7,6 +7,7 @@ import re
 
 from flask import Blueprint, jsonify, request, session
 
+from hesap.currency import BASE_CURRENCY, validate_currency
 from hesap.customers import insert_customer, validate_customer
 from hesap.db import db, lock_for_write, search_key
 from hesap.reports import csv_text
@@ -26,7 +27,11 @@ TRANSACTION_HEADERS = {
     "category": ("Kategori",),
     "description": ("Açıklama",),
     "amount": ("Tutar (TL)", "Tutar"),
+    "currency": ("Para Birimi", "Döviz Cinsi"),
+    "rate": ("Kur", "Döviz Kuru"),
+    "foreign": ("Tutar (Döviz)", "Döviz Tutarı"),
 }
+REQUIRED_TRANSACTION_FIELDS = ("date", "type", "category", "description", "amount")
 CUSTOMER_HEADERS = {
     "name": ("Ad Soyad / Ünvan", "Ad Soyad", "Ad", "Ünvan", "Unvan", "Müşteri", "Müşteri Adı"),
     "email": ("E-posta", "Eposta", "E-mail", "Email"),
@@ -143,6 +148,31 @@ def parse_amount(text):
     return int(match[1].replace(".", "")) * 100 + int((match[2] or "").ljust(2, "0"))
 
 
+def parse_rate(text):
+    """Ten-thousandths of 32,5 or 32.5000; None when it is not a rate."""
+    match = re.fullmatch(r"([0-9]{1,5})(?:[.,]([0-9]{1,4}))?", text)
+    return int(match[1]) * 10_000 + int((match[2] or "").ljust(4, "0")) if match else None
+
+
+def money_fields(values):
+    """The amount fields of a row: only ``cents`` for lira, else currency, rate and foreign amount."""
+    currency = values.get("currency", "").upper()
+    if currency in ("", "TL", "₺", BASE_CURRENCY):
+        if values.get("foreign"):
+            raise ValueError("TL satırında döviz tutarı olamaz; para birimini yazın.")
+        cents = parse_amount(values["amount"])
+        if cents is None:
+            raise ValueError("Tutar okunamadı; 1.234,56 biçiminde ve artı olmalıdır.")
+        return {"cents": cents}
+    foreign_cents, rate = parse_amount(values.get("foreign", "")), parse_rate(values.get("rate", ""))
+    validate_currency({"currency": currency, "exchange_rate_e4": rate or 1})
+    if foreign_cents is None:
+        raise ValueError("Döviz tutarı okunamadı; 1.234,56 biçiminde ve artı olmalıdır.")
+    if rate is None:
+        raise ValueError("Kur okunamadı; 32,5 veya 32,1234 biçiminde olmalıdır.")
+    return {"currency": currency, "foreign_cents": foreign_cents, "exchange_rate_e4": rate}
+
+
 def transaction_reader(connection, business_id):
     """Return the function that turns the cells of a row into a transaction."""
     categories = {(row["type"], search_key(row["name"])): row["name"] for row in connection.execute(
@@ -155,12 +185,11 @@ def transaction_reader(connection, business_id):
         category = categories.get((kind, search_key(values["category"])))
         if category is None:
             raise ValueError(f"“{values['category'][:60]}” adlı {values['type'].lower()} kategorisi yok.")
-        cents = parse_amount(values["amount"])
         record = {"type": kind, "date": parse_date(values["date"]), "category": category,
-                  "description": values["description"], "cents": 1 if cents is None else cents}
-        validate(record)
-        if cents is None:
-            raise ValueError("Tutar okunamadı; 1.234,56 biçiminde ve artı olmalıdır.")
+                  "description": values["description"], "cents": 1}
+        validate(record)  # tutar hatası en son bildirilir
+        record.update(money_fields(values))
+        record["cents"] = validate(record)[1]
         return record
 
     return as_record
@@ -209,7 +238,7 @@ def preview_transactions():
                 SELECT transaction_date AS date, type, amount_cents AS cents, description
                 FROM transactions WHERE business_id = ?
             """, (business_id,)) for key in transaction_keys(row)]
-            rows = preview_rows(payload.get("csv"), TRANSACTION_HEADERS, tuple(TRANSACTION_HEADERS),
+            rows = preview_rows(payload.get("csv"), TRANSACTION_HEADERS, REQUIRED_TRANSACTION_FIELDS,
                                 transaction_reader(connection, business_id), transaction_keys, known)
     except ValueError as error:
         return jsonify(error=str(error)), 400

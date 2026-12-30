@@ -3,6 +3,7 @@
 import io
 import threading
 
+from hesap.currency import fmt_rate
 from hesap.config import FONT_DIR
 from hesap.dates import date_text, today_local
 
@@ -103,7 +104,7 @@ def generate_invoice_pdf(invoice):
     c = canvas.Canvas(buf, pagesize=A4, initialFontName=PDF_FONT)
     width, height = A4
     page = 1
-    seller, customer = invoice["seller"], invoice["customer"]
+    seller, customer, currency = invoice["seller"], invoice["customer"], invoice.get("currency", "TRY")
     # Sol sütun 50–320, sağdaki fatura no ve tarihler 340–545 arasındadır.
     left_width, right_width = 270, 205
     # Sayı sütunlarının sağ kenarları; aralıklar en büyük miktar ve tutara göredir. Açıklama 60–240 arasındadır.
@@ -220,9 +221,9 @@ def generate_invoice_pdf(invoice):
         for index, line in enumerate(lines):
             c.drawString(60, y - 11 * index, line)
         c.drawRightString(quantity_x, y, f"{fmt_quantity(it['quantity_milli'])} {it['unit']}")
-        c.drawRightString(unit_x, y, fmt_tl(it["unit_amount_cents"]))
+        c.drawRightString(unit_x, y, fmt_money(it["unit_amount_cents"], currency))
         c.drawRightString(vat_x, y, f"%{it['vat_rate']}")
-        c.drawRightString(width - 60, y, fmt_tl(it["total_cents"]))
+        c.drawRightString(width - 60, y, fmt_money(it["total_cents"], currency))
         y -= row_height
 
     # Totals Section: kept together, moved to a new page when it does not fit
@@ -236,7 +237,11 @@ def generate_invoice_pdf(invoice):
     if invoice.get("refunded_cents"):
         totals.append(("İADE EDİLEN:", invoice["refunded_cents"]))
     totals.append(("KALAN BAKİYE:", invoice["remaining_cents"]))
-    totals = [(label, fmt_tl(cents)) for label, cents in totals]
+    totals = [(label, fmt_money(cents, currency)) for label, cents in totals]
+    if currency != "TRY":
+        place = next(index for index, (label, _) in enumerate(totals) if label == "GENEL TOPLAM:") + 1
+        rate = f"1 {currency} = {fmt_rate(invoice['exchange_rate_e4'])} TL"
+        totals.insert(place, (f"TL KARŞILIĞI ({rate}):", fmt_tl(invoice["total_try_cents"])))
 
     if y - 15 * len(totals) < 55:
         y = new_page()
@@ -268,10 +273,14 @@ def fmt_quantity(milli):
     return f"{milli // 1000},{milli % 1000:03}".rstrip("0").rstrip(",")
 
 
-def fmt_tl(cents):
-    """Format kuruş as Turkish-style currency text, e.g. 1.234,50 TL."""
+def fmt_money(cents, currency="TRY"):
+    """Format an amount as Turkish-style currency text, e.g. 1.234,50 TL or 1.234,50 USD."""
     value = f"{abs(cents) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"{'-' if cents < 0 else ''}{value} TL"
+    return f"{'-' if cents < 0 else ''}{value} {'TL' if currency == 'TRY' else currency}"
+
+
+def fmt_tl(cents):
+    return fmt_money(cents)
 
 
 def generate_summary_pdf(business_name, report, month=None):
@@ -479,7 +488,7 @@ def generate_summary_pdf(business_name, report, month=None):
             c.setFillColor(expense_color if inv["is_overdue"] else colors.black)
             c.drawString(330, y, due_text)
             c.setFillColor(colors.black)
-            c.drawRightString(width - 60, y, fmt_tl(inv["remaining_cents"]))
+            c.drawRightString(width - 60, y, fmt_money(inv["remaining_cents"], inv["currency"]))
             y -= 14
 
     footer()
