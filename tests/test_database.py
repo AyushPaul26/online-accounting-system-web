@@ -136,6 +136,40 @@ class ConcurrentWriteTests(DatabaseCase):
             other.close()
         return result[0]
 
+    def send_together(self, sends):
+        """Send all requests at the same moment and return their responses."""
+        barrier = threading.Barrier(len(sends))
+        responses = []
+
+        def run(send):
+            client = self.client()
+            barrier.wait()
+            responses.append(send(client))
+
+        threads = [threading.Thread(target=run, args=(send,)) for send in sends]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(responses), len(sends))
+        return responses
+
+    def send_during_write(self, sql, params, send):
+        """Send a request while another connection holds the given uncommitted write."""
+        other = self.connect()
+        result = []
+        thread = threading.Thread(target=lambda: result.append(send(self.client())))
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.execute(sql, params)
+            thread.start()
+            time.sleep(0.4)  # istek, yazma kesinleşmeden önce okuma noktasına varsın
+            other.commit()
+            thread.join()
+        finally:
+            other.close()
+        return result[0]
+
     def test_parallel_payments_never_exceed_invoice_total(self):
         workers = 6
         for round_no in range(5):
@@ -208,6 +242,42 @@ class ConcurrentWriteTests(DatabaseCase):
         finally:
             other.close()
         self.assertEqual(result[0].status_code, 404)
+
+    IMPORT_RECORDS = [
+        {"type": "income", "cents": 10000, "date": "2026-11-01", "category": "Ürün satışı", "description": "Bir"},
+        {"type": "income", "cents": 20000, "date": "2026-11-02", "category": "Ürün satışı", "description": "İki"},
+        {"type": "income", "cents": 30000, "date": "2026-11-03", "category": "Ürün satışı", "description": "Üç"},
+    ]
+
+    def test_parallel_imports_add_records_once(self):
+        for round_no in range(5):
+            responses = self.send_together(
+                [lambda client: client.post("/api/transactions/import", json=self.IMPORT_RECORDS)] * 6)
+            self.assertEqual(sorted(res.status_code for res in responses), [201] + [409] * 5)
+            self.assertEqual(self.query("SELECT COUNT(*) FROM transactions")[0][0], 3)
+            conn = self.connect()
+            try:
+                conn.execute("DELETE FROM transactions")
+                conn.commit()
+            finally:
+                conn.close()
+
+    def test_import_is_rejected_when_a_record_arrives_first(self):
+        res = self.send_during_write(
+            "INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description) "
+            "SELECT business_id, id, type, 500, '2026-11-01', 'Önce gelen' FROM categories "
+            "WHERE business_id = ? AND type = 'income' LIMIT 1", (self.biz_id,),
+            lambda client: client.post("/api/transactions/import", json=self.IMPORT_RECORDS))
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("içe aktarma yapılmadı", res.get_json()["error"])
+        self.assertEqual(self.query("SELECT description FROM transactions"), [("Önce gelen",)])
+
+    def test_import_with_an_invalid_record_adds_nothing(self):
+        records = self.IMPORT_RECORDS + [{**self.IMPORT_RECORDS[0], "cents": -1}]
+        res = self.client().post("/api/transactions/import", json=records)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Tutar", res.get_json()["error"])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM transactions")[0][0], 0)
 
     def test_lock_timeout_returns_clear_json_error(self):
         invoice_id = self.make_invoice()

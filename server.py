@@ -783,6 +783,7 @@ def import_local_records():
         return jsonify(error="Kayıt listesi geçersiz."), 400
     try:
         with db() as connection:
+            lock_for_write(connection)
             exists = connection.execute(
                 "SELECT 1 FROM transactions WHERE business_id=? LIMIT 1", (session["business_id"],)
             ).fetchone()
