@@ -111,5 +111,14 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertRegex(INDEX_HTML, r'<div id="toast" aria-hidden="true" hidden>')
 
 
+    def test_monthly_charts_have_a_text_table(self):
+        for key in ("monthly-chart", "net-chart"):
+            with self.subTest(key):
+                self.assertRegex(INDEX_HTML, rf'<canvas id="{key}"[^>]*aria-describedby="{key}-data-summary"')
+                self.assertRegex(INDEX_HTML, rf'<details class="chart-data" id="{key}-data"><summary id="{key}-data-summary">')
+                self.assertIn(f'fill("{key}-rows"', APP_JS)
+        self.assertIn("renderChartTables(series,period.year);", APP_JS)
+
+
 if __name__ == "__main__":
     unittest.main()

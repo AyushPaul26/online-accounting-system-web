@@ -33,7 +33,8 @@ a {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+summary:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;
 }
@@ -1866,6 +1867,28 @@ dialog {
 }
 .chart-empty[hidden] {
   display: none;
+}
+.chart-data {
+  margin-top: 14px;
+}
+.chart-data summary {
+  width: fit-content;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.chart-data .table-wrap {
+  margin-top: 12px;
+}
+.chart-data tbody th {
+  border-top: 0;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text);
+  letter-spacing: 0;
+}
+.chart-data tbody tr:last-child th {
+  border-bottom: 0;
 }
 .donut-layout {
   display: flex;

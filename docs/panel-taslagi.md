@@ -40,6 +40,7 @@ Mobilde kartlar ve bölümler alt alta yerleşir. Görsel uygulama aşamasında 
 3. Kâr/zarar: Seçilen yılın aylık gelir eksi gider değerleri. Sıfır çizgisi ve negatif değerler görünür olmalıdır.
 
 Ay seçimi kategori grafiğini ve ilk üç kartı; seçimin yılı yıllık grafikleri belirler. Başlıklar gösterilen dönemi açıkça belirtir.
+Aylık gelir-gider ve kâr/zarar grafiklerinin altında aynı tutarları gösteren, açılıp kapanabilen bir tablo bulunur.
 Veri olmayan dönemlerde örnek veri çizilmez; açıklayıcı boş durum gösterilir.
 
 ## Listeler

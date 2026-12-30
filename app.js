@@ -455,6 +455,14 @@ function drawCategoryChart(breakdown,totalCents,theme){
   const line=document.createElement("div");line.className="category-legend-item";const swatch=document.createElement("i");swatch.style.setProperty("--slice-color",colors[index]);const name=document.createElement("span");name.textContent=item.category;const amount=document.createElement("strong");amount.textContent=`${currency(item.cents)} · ${item.percentage}%`;line.append(swatch,name,amount);legend.append(line);
  });
 }
+function renderChartTables(series,year){
+ const hasData=series.some(item=>item.income_cents||item.expense_cents);
+ const fill=(rowsId,cellsOf)=>$(rowsId).replaceChildren(...series.map(item=>{const row=document.createElement("tr"),month=document.createElement("th");month.scope="row";month.textContent=item.month_name;row.append(month,...cellsOf(item));return row;}));
+ $("monthly-chart-data").hidden=!hasData;$("net-chart-data").hidden=!hasData;
+ $("monthly-chart-data-caption").textContent=`${year} yılı aylık gelir ve gider tutarları`;$("net-chart-data-caption").textContent=`${year} yılı aylık kâr ve zarar tutarları`;
+ fill("monthly-chart-rows",item=>[cell(currency(item.income_cents),"amount-cell"),cell(currency(item.expense_cents),"amount-cell")]);
+ fill("net-chart-rows",item=>[cell(currency(item.net_cents),"amount-cell"),cell(item.net_cents<0?"Zarar":item.net_cents>0?"Kâr":"—")]);
+}
 function drawDashboardCharts(){
  if(!lastDashboard)return;
  const theme=chartTheme();
@@ -479,7 +487,7 @@ async function loadDashboard(){
   $("dashboard-pending-caption").textContent=cards.overdue_receivables_cents>0?`${currency(cards.overdue_receivables_cents)} vadesi geçmiş`:"Ay filtresinden bağımsız tüm açık faturalar";
   $("monthly-chart-caption").textContent=`${period.year} yılının 12 aylık görünümü`;$("net-chart-caption").textContent=`${period.year} · aylık gelir eksi gider`;$("category-chart-caption").textContent=`${period.month_name} ${period.year} giderleri`;
   $("dashboard-recent-caption").textContent=`${period.month_name} ${period.year} içindeki son beş kayıt`;
-  lastDashboard={series,breakdown:data.charts.categories_breakdown,totalCents:cards.expense_cents};drawDashboardCharts();renderDashboardTables(data.lists);
+  lastDashboard={series,breakdown:data.charts.categories_breakdown,totalCents:cards.expense_cents};renderChartTables(series,period.year);drawDashboardCharts();renderDashboardTables(data.lists);
   feedback.hidden=true;
  }catch(error){if(request.signal.aborted)return;feedback.className="dashboard-feedback is-error";feedback.textContent=`Gösterge paneli yüklenemedi: ${error.message}`;}
 }
