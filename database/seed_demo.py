@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import closing
-from datetime import date, datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import secrets
 import sqlite3
@@ -18,6 +18,8 @@ from database.init_db import (
     check_password, hash_password, migrate_schema,
 )
 
+
+TURKEY_TIME = timezone(timedelta(hours=3))  # Türkiye 2016'dan beri sabit UTC+3 kullanıyor
 
 STARTER_CATEGORIES = [
     ("Hizmet geliri", "income"),
@@ -88,7 +90,7 @@ def backup_database(db_path: Path) -> Path:
     """Copy the whole database into ``backups/`` next to it and return the new file."""
     folder = Path(db_path).parent / "backups"
     folder.mkdir(exist_ok=True)
-    target_path = folder / f"{Path(db_path).stem}-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
+    target_path = folder / f"{Path(db_path).stem}-{datetime.now(TURKEY_TIME):%Y%m%d-%H%M%S-%f}.db"
     with closing(sqlite3.connect(db_path)) as source, closing(sqlite3.connect(target_path)) as target:
         source.backup(target)
     return target_path
@@ -100,7 +102,7 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
     Raises ``SeedError`` when the demo business already has records, unless
     ``reset`` is set; then the database is backed up before they are deleted.
     """
-    year = date.today().year
+    year = datetime.now(TURKEY_TIME).year
     backup_path = None
     connection = sqlite3.connect(db_path)
     connection.row_factory = sqlite3.Row
