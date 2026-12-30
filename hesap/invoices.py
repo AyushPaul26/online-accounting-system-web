@@ -1,6 +1,7 @@
 """Invoices, their lines and their payments."""
 
 from datetime import date
+import re
 import unicodedata
 
 from flask import Blueprint, jsonify, request, session
@@ -32,6 +33,64 @@ INVOICE_SELECT = f"""
     FROM invoices i
     JOIN customers c ON c.id = i.customer_id
 """
+INVOICE_ORDER = "ORDER BY i.issue_date DESC, i.id DESC"
+INVOICE_STATUS_FILTERS = ("unpaid", "partially_paid", "paid", "cancelled", "overdue")
+
+
+def invoice_filter(args, business_id):
+    """Return (WHERE clause, parameters) for the filters in the query string.
+
+    Shared by the invoice list and its CSV export, so both hold the same invoices.
+    Needs the tables ``invoices i`` and ``customers c``. Raises ValueError for an invalid filter.
+    """
+    def value_of(name):
+        return args.get(name, "").strip()
+
+    conditions, params = ["i.business_id = ?"], [business_id]
+
+    status = value_of("status")
+    if status and status not in INVOICE_STATUS_FILTERS:
+        raise ValueError("Geçersiz durum filtresi.")
+    if status == "overdue":
+        # Gecikmiş = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş (arayüzdeki is_overdue ile aynı kural)
+        conditions.append("i.status IN ('unpaid', 'partially_paid') AND i.due_date < ?")
+        params.append(today_local().isoformat())
+    elif status:
+        conditions.append("i.status = ?")
+        params.append(status)
+
+    customer_id = value_of("customer_id")
+    if customer_id:
+        if not re.fullmatch("[0-9]+", customer_id):
+            raise ValueError("Geçersiz müşteri filtresi.")
+        # Dönüşümü SQLite yapar: 64 bite sığmayan sayı hata vermez, hiçbir müşteriyle eşleşmez.
+        conditions.append("i.customer_id = CAST(? AS INTEGER)")
+        params.append(customer_id)
+
+    month = value_of("month")
+    if month:
+        conditions.append("i.issue_date LIKE ?")
+        params.append(f"{month}%")
+
+    for name, label, operator in (("due_from", "başlangıcı", ">="), ("due_to", "bitişi", "<=")):
+        due_date = value_of(name)
+        if not due_date:
+            continue
+        try:
+            if date.fromisoformat(due_date).isoformat() != due_date:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"Vade aralığının {label} YYYY-AA-GG biçiminde olmalıdır.") from None
+        conditions.append(f"i.due_date {operator} ?")
+        params.append(due_date)
+
+    query = value_of("q")
+    if query:
+        conditions.append(
+            r"(search_key(i.invoice_number) LIKE ? ESCAPE '\' OR search_key(c.name) LIKE ? ESCAPE '\')")
+        params.extend([search_pattern(query)] * 2)
+
+    return "WHERE " + " AND ".join(conditions), params
 
 
 def load_invoice(connection, invoice_id, business_id):
@@ -173,37 +232,12 @@ def validate_invoice(payload):
 @bp.get("/api/invoices")
 @login_required
 def list_invoices():
-    status = request.args.get("status", "").strip()
-    customer_id = request.args.get("customer_id", type=int)
-    month = request.args.get("month", "").strip()
-    query = request.args.get("q", "").strip()
-    business_id = session["business_id"]
-
-    sql = f"{INVOICE_SELECT} WHERE i.business_id = ?"
-    params = [business_id]
-    if status and status not in ("unpaid", "partially_paid", "paid", "cancelled", "overdue"):
-        return jsonify(error="Geçersiz durum filtresi."), 400
-    if status == "overdue":
-        # Gecikmiş = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş (arayüzdeki is_overdue ile aynı kural)
-        sql += " AND i.status IN ('unpaid', 'partially_paid') AND i.due_date < ?"
-        params.append(today_local().isoformat())
-    elif status:
-        sql += " AND i.status = ?"
-        params.append(status)
-    if customer_id:
-        sql += " AND i.customer_id = ?"
-        params.append(customer_id)
-    if month:
-        sql += " AND i.issue_date LIKE ?"
-        params.append(f"{month}%")
-    if query:
-        sql += r" AND (search_key(i.invoice_number) LIKE ? ESCAPE '\' OR search_key(c.name) LIKE ? ESCAPE '\')"
-        params.extend([search_pattern(query)] * 2)
-
-    sql += " ORDER BY i.issue_date DESC, i.id DESC"
-
+    try:
+        where, params = invoice_filter(request.args, session["business_id"])
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     with db() as connection:
-        rows = connection.execute(sql, params).fetchall()
+        rows = connection.execute(f"{INVOICE_SELECT} {where} {INVOICE_ORDER}", params).fetchall()
     return jsonify([as_invoice_summary(r) for r in rows])
 
 
