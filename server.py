@@ -22,12 +22,14 @@ from hesap.auth import check_password, hash_password, normalize_recovery_code, s
 from hesap.config import (  # noqa: F401
     FONT_DIR, ROOT, SECRET_KEY_PLACEHOLDER, load_dotenv, load_secret_key, trusted_proxy_count,
 )
+from hesap.customers import as_customer  # noqa: F401
 from hesap.dates import ZoneInfo, ZoneInfoNotFoundError, load_app_timezone, today_local  # noqa: F401
 from hesap.db import DB_PATH, db, ensure_database_schema, lock_for_write, search_pattern  # noqa: F401
 from hesap.security import (  # noqa: F401
     _AUTH_ATTEMPTS, AUTH_RATE_LIMIT_MAX_ATTEMPTS, AUTH_RATE_LIMIT_MAX_PER_ADDRESS, AUTH_RATE_LIMIT_WINDOW_SECONDS,
     clear_rate_limits, login_required,
 )
+from hesap.transactions import as_record
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -62,10 +64,6 @@ app = create_app(__name__)
 
 ALLOWED_VAT_RATES = (0, 1, 10, 20)
 MAX_INVOICE_SUBTOTAL_CENTS = 9_999_999_999_999
-LOCKED_TRANSACTION_MESSAGE = (
-    "Bu gelir kaydı bir fatura tahsilatından oluşturuldu. "
-    "Değiştirmek veya silmek için ilgili faturanın tahsilat geçmişini kullanın."
-)
 
 # Fatura tutarları tek yerden hesaplanır: ara toplam + KDV (yarım yukarı yuvarlama, tam sayı kuruş).
 _SUBTOTAL_SQL = "COALESCE((SELECT SUM(quantity * unit_amount_cents) FROM invoice_items WHERE invoice_id = i.id), 0)"
@@ -82,60 +80,6 @@ def trust_proxies(count):
 
 
 trust_proxies(trusted_proxy_count())
-
-
-def as_record(row):
-    record = {
-        "id": row["id"], "type": row["type"], "cents": row["amount_cents"],
-        "date": row["transaction_date"], "category": row["category"],
-        "description": row["description"],
-    }
-    if "invoice_id" in row.keys() and row["invoice_id"] is not None:
-        record["invoice_id"] = row["invoice_id"]  # bu kayıt bir fatura tahsilatından doğdu
-    return record
-
-
-def as_customer(row):
-    return {
-        "id": row["id"],
-        "name": row["name"],
-        "email": row["email"] or "",
-        "phone": row["phone"] or "",
-        "created_at": row["created_at"],
-    }
-
-
-# ad@alan.uzantı: noktalar başta, sonda veya art arda olamaz; alan adı etiketleri tireyle başlayıp bitemez.
-_EMAIL_LOCAL = r"[\w!#$%&'*+/=?^`{|}~-]+"
-_EMAIL_LABEL = r"[^\W_](?:[\w-]*[^\W_])?"
-EMAIL_PATTERN = re.compile(
-    rf"{_EMAIL_LOCAL}(?:\.{_EMAIL_LOCAL})*@(?:{_EMAIL_LABEL}\.)+[^\W_][\w-]*[^\W_]"
-)
-
-
-def validate_customer(payload):
-    if not isinstance(payload, dict):
-        raise ValueError("İstek gövdesi geçersiz.")
-    name = payload.get("name")
-    email = payload.get("email")
-    phone = payload.get("phone")
-    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
-        raise ValueError("Müşteri adı 1–100 karakter arasında olmalıdır.")
-    cleaned_email = None
-    if email is not None and email != "":
-        if not isinstance(email, str):
-            raise ValueError("E-posta adresi metin olmalıdır.")
-        cleaned_email = email.strip() or None
-        if cleaned_email and (len(cleaned_email) > 100 or not EMAIL_PATTERN.fullmatch(cleaned_email)):
-            raise ValueError("Geçerli bir e-posta adresi girin.")
-    cleaned_phone = None
-    if phone is not None and phone != "":
-        if not isinstance(phone, str):
-            raise ValueError("Telefon numarası metin olmalıdır.")
-        cleaned_phone = phone.strip() or None
-        if cleaned_phone and len(cleaned_phone) > 30:
-            raise ValueError("Telefon numarası en fazla 30 karakter olmalıdır.")
-    return name.strip(), cleaned_email, cleaned_phone
 
 
 def as_invoice_summary(row):
@@ -254,257 +198,6 @@ def validate_invoice(payload):
         raise ValueError("Fatura ara toplamı izin verilen üst sınırı aşıyor.")
 
     return customer_id, invoice_number.strip(), issue_date, due_date, cleaned_items, vat_rate
-
-
-def validate(payload):
-    if not isinstance(payload, dict):
-        raise ValueError("İstek gövdesi geçersiz.")
-    kind = payload.get("type")
-    description = payload.get("description")
-    category = payload.get("category")
-    cents = payload.get("cents")
-    tx_date = payload.get("date")
-    if kind not in ("income", "expense"):
-        raise ValueError("İşlem türü geçersiz.")
-    if not isinstance(description, str) or not description.strip() or len(description.strip()) > 150:
-        raise ValueError("Açıklama 1–150 karakter olmalıdır.")
-    if not isinstance(category, str) or not category.strip():
-        raise ValueError("Kategori geçersiz.")
-    if type(cents) is not int or not 0 < cents <= 99_999_999_999:
-        raise ValueError("Tutar pozitif ve geçerli olmalıdır.")
-    try:
-        if not isinstance(tx_date, str) or date.fromisoformat(tx_date).isoformat() != tx_date:
-            raise ValueError
-    except ValueError:
-        raise ValueError("Tarih YYYY-AA-GG biçiminde olmalıdır.") from None
-    return kind, cents, tx_date, category.strip(), description.strip()
-
-
-def category_id(connection, business_id, kind, category):
-    row = connection.execute(
-        "SELECT id FROM categories WHERE business_id=? AND type=? AND name=?",
-        (business_id, kind, category),
-    ).fetchone()
-    if row is None:
-        raise ValueError("Bu işlem türü için kategori bulunamadı.")
-    return row["id"]
-
-
-def is_invoice_payment_transaction(connection, transaction_id, business_id):
-    """True when the income record was generated by an invoice payment."""
-    return connection.execute(
-        "SELECT 1 FROM invoice_payments WHERE transaction_id = ? AND business_id = ? LIMIT 1",
-        (transaction_id, business_id),
-    ).fetchone() is not None
-
-
-@app.get("/api/transactions")
-@login_required
-def list_transactions():
-    with db() as connection:
-        rows = connection.execute("""
-            SELECT t.id, t.type, t.amount_cents, t.transaction_date,
-                   t.description, c.name AS category, ip.invoice_id AS invoice_id
-            FROM transactions t JOIN categories c ON c.id=t.category_id
-            LEFT JOIN invoice_payments ip ON ip.transaction_id = t.id
-            WHERE t.business_id=? ORDER BY t.transaction_date DESC, t.id DESC
-        """, (session["business_id"],)).fetchall()
-    return jsonify([as_record(row) for row in rows])
-
-
-@app.post("/api/transactions")
-@login_required
-def create_transaction():
-    try:
-        kind, cents, tx_date, category, description = validate(request.get_json(silent=True))
-        with db() as connection:
-            business_id = session["business_id"]
-            cat_id = category_id(connection, business_id, kind, category)
-            cursor = connection.execute("""
-                INSERT INTO transactions
-                    (business_id, category_id, type, amount_cents, transaction_date, description)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (business_id, cat_id, kind, cents, tx_date, description))
-            row = connection.execute("""
-                SELECT t.id, t.type, t.amount_cents, t.transaction_date,
-                       t.description, c.name AS category
-                FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=?
-            """, (cursor.lastrowid,)).fetchone()
-        return jsonify(as_record(row)), 201
-    except ValueError as error:
-        return jsonify(error=str(error)), 400
-
-
-@app.put("/api/transactions/<int:transaction_id>")
-@login_required
-def update_transaction(transaction_id):
-    try:
-        kind, cents, tx_date, category, description = validate(request.get_json(silent=True))
-        with db() as connection:
-            business_id = session["business_id"]
-            if is_invoice_payment_transaction(connection, transaction_id, business_id):
-                return jsonify(error=LOCKED_TRANSACTION_MESSAGE), 409
-            cat_id = category_id(connection, business_id, kind, category)
-            cursor = connection.execute("""
-                UPDATE transactions SET category_id=?, type=?, amount_cents=?, transaction_date=?,
-                    description=?, updated_at=CURRENT_TIMESTAMP
-                WHERE id=? AND business_id=?
-            """, (cat_id, kind, cents, tx_date, description, transaction_id, business_id))
-            if cursor.rowcount == 0:
-                return jsonify(error="İşlem bulunamadı."), 404
-            row = connection.execute("""
-                SELECT t.id, t.type, t.amount_cents, t.transaction_date,
-                       t.description, c.name AS category
-                FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=?
-            """, (transaction_id,)).fetchone()
-        return jsonify(as_record(row))
-    except ValueError as error:
-        return jsonify(error=str(error)), 400
-
-
-@app.delete("/api/transactions/<int:transaction_id>")
-@login_required
-def delete_transaction(transaction_id):
-    with db() as connection:
-        if is_invoice_payment_transaction(connection, transaction_id, session["business_id"]):
-            return jsonify(error=LOCKED_TRANSACTION_MESSAGE), 409
-        cursor = connection.execute(
-            "DELETE FROM transactions WHERE id=? AND business_id=?", (transaction_id, session["business_id"])
-        )
-    if cursor.rowcount == 0:
-        return jsonify(error="İşlem bulunamadı."), 404
-    return "", 204
-
-
-@app.post("/api/transactions/import")
-@login_required
-def import_local_records():
-    """One-time import for records already present in this browser's localStorage."""
-    payload = request.get_json(silent=True)
-    if not isinstance(payload, list):
-        return jsonify(error="Kayıt listesi geçersiz."), 400
-    try:
-        with db() as connection:
-            lock_for_write(connection)
-            exists = connection.execute(
-                "SELECT 1 FROM transactions WHERE business_id=? LIMIT 1", (session["business_id"],)
-            ).fetchone()
-            if exists:
-                return jsonify(error="Veritabanında kayıt bulunduğu için içe aktarma yapılmadı."), 409
-            for item in payload:
-                kind, cents, tx_date, category, description = validate(item)
-                business_id = session["business_id"]
-                cat_id = category_id(connection, business_id, kind, category)
-                connection.execute("""
-                    INSERT INTO transactions
-                        (business_id, category_id, type, amount_cents, transaction_date, description)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (business_id, cat_id, kind, cents, tx_date, description))
-    except ValueError as error:
-        return jsonify(error=str(error)), 400
-    return jsonify(imported=len(payload)), 201
-
-
-# --- Müşteri (Customer) API Uçları ---
-
-@app.get("/api/customers")
-@login_required
-def list_customers():
-    query = request.args.get("q", "").strip()
-    business_id = session["business_id"]
-    with db() as connection:
-        if query:
-            like_query = search_pattern(query)
-            rows = connection.execute(r"""
-                SELECT id, name, email, phone, created_at
-                FROM customers
-                WHERE business_id=? AND (search_key(name) LIKE ? ESCAPE '\'
-                    OR search_key(email) LIKE ? ESCAPE '\' OR search_key(phone) LIKE ? ESCAPE '\')
-                ORDER BY name COLLATE NOCASE ASC
-            """, (business_id, like_query, like_query, like_query)).fetchall()
-        else:
-            rows = connection.execute("""
-                SELECT id, name, email, phone, created_at
-                FROM customers
-                WHERE business_id=?
-                ORDER BY name COLLATE NOCASE ASC
-            """, (business_id,)).fetchall()
-    return jsonify([as_customer(row) for row in rows])
-
-
-@app.get("/api/customers/<int:customer_id>")
-@login_required
-def get_customer(customer_id):
-    with db() as connection:
-        row = connection.execute("""
-            SELECT id, name, email, phone, created_at
-            FROM customers WHERE id=? AND business_id=?
-        """, (customer_id, session["business_id"])).fetchone()
-    if row is None:
-        return jsonify(error="Müşteri bulunamadı."), 404
-    return jsonify(as_customer(row))
-
-
-@app.post("/api/customers")
-@login_required
-def create_customer():
-    try:
-        name, email, phone = validate_customer(request.get_json(silent=True))
-        business_id = session["business_id"]
-        with db() as connection:
-            cursor = connection.execute("""
-                INSERT INTO customers (business_id, name, email, phone)
-                VALUES (?, ?, ?, ?)
-            """, (business_id, name, email, phone))
-            row = connection.execute("""
-                SELECT id, name, email, phone, created_at
-                FROM customers WHERE id=?
-            """, (cursor.lastrowid,)).fetchone()
-        return jsonify(as_customer(row)), 201
-    except ValueError as error:
-        return jsonify(error=str(error)), 400
-
-
-@app.put("/api/customers/<int:customer_id>")
-@login_required
-def update_customer(customer_id):
-    try:
-        name, email, phone = validate_customer(request.get_json(silent=True))
-        business_id = session["business_id"]
-        with db() as connection:
-            cursor = connection.execute("""
-                UPDATE customers
-                SET name=?, email=?, phone=?
-                WHERE id=? AND business_id=?
-            """, (name, email, phone, customer_id, business_id))
-            if cursor.rowcount == 0:
-                return jsonify(error="Müşteri bulunamadı."), 404
-            row = connection.execute("""
-                SELECT id, name, email, phone, created_at
-                FROM customers WHERE id=?
-            """, (customer_id,)).fetchone()
-        return jsonify(as_customer(row))
-    except ValueError as error:
-        return jsonify(error=str(error)), 400
-
-
-@app.delete("/api/customers/<int:customer_id>")
-@login_required
-def delete_customer(customer_id):
-    business_id = session["business_id"]
-    with db() as connection:
-        has_invoices = connection.execute("""
-            SELECT 1 FROM invoices WHERE customer_id=? AND business_id=? LIMIT 1
-        """, (customer_id, business_id)).fetchone()
-        if has_invoices:
-            return jsonify(error="Bu müşteriye ait kayıtlı faturalar bulunduğu için silinemez."), 409
-
-        cursor = connection.execute("""
-            DELETE FROM customers WHERE id=? AND business_id=?
-        """, (customer_id, business_id))
-    if cursor.rowcount == 0:
-        return jsonify(error="Müşteri bulunamadı."), 404
-    return "", 204
 
 
 # --- Fatura (Invoice) ve Tahsilat (Payment) API Uçları ---
