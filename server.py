@@ -666,7 +666,7 @@ def register():
     username, password = data.get("username", ""), data.get("password", "")
     if not isinstance(username, str) or not isinstance(password, str):
         return jsonify(error="Kullanıcı adı ve şifre gerekli."), 400
-    username, password = username.strip(), password
+    username = username.strip()
     if not re.fullmatch(r"[A-Za-z0-9_]{3,40}", username):
         return jsonify(error="Kullanıcı adı 3–40 karakter olmalı; İngilizce harf, sayı veya _ kullanın."), 400
     rule_error = password_rule_error(password)

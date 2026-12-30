@@ -1,0 +1,4 @@
+# Tarayıcı testleri (e2e/) ve kod denetimi. Uygulamayı çalıştırmak için gerekmez.
+-r requirements.txt
+playwright==1.66.1
+ruff==0.17.8

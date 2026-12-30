@@ -1,0 +1,16 @@
+# Yalnızca hata arayan kurallar; biçim (satır uzunluğu, içe aktarma sırası vb.) denetlenmez.
+target-version = "py310"
+extend-exclude = ["docx_work"]  # ders raporunu üreten tek seferlik betikler
+
+[lint]
+# E9: sözdizimi, F: tanımsız/kullanılmayan adlar, B: sık yapılan hatalar, PLE/PLW: pylint hata ve uyarıları,
+# DTZ: saat dilimi belirtilmeyen tarih (uygulama her yerde Türkiye tarihini kullanır).
+select = ["E9", "F", "B", "PLE", "PLW", "DTZ"]
+ignore = [
+    "B007",     # tekrar sayacı gövdede kullanılmayabilir
+    "B905",     # zip(x, x[1:]) gibi bilerek farklı uzunluktaki kullanımlar var
+    "PLW2901",  # döngü değişkenini temizleyip aynı ada yazmak burada bilinçli
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["B023"]  # döngüde tanımlanan işlevler aynı turda çalışıp bitiyor
