@@ -1173,7 +1173,7 @@ def create_invoice_payment(invoice_id):
     with db() as connection:
         lock_for_write(connection)
         inv = connection.execute(f"""
-            SELECT i.id, i.customer_id, i.invoice_number, i.status, c.name AS customer_name,
+            SELECT i.id, i.customer_id, i.invoice_number, i.issue_date, i.status, c.name AS customer_name,
                    {INVOICE_AMOUNTS_SQL},
                    COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
             FROM invoices i
@@ -1187,6 +1187,8 @@ def create_invoice_payment(invoice_id):
             return jsonify(error="İptal edilmiş faturaya tahsilat eklenemez."), 400
         if inv["status"] == "paid":
             return jsonify(error="Bu fatura zaten tamamen ödenmiş."), 400
+        if payment_date < inv["issue_date"]:
+            return jsonify(error="Tahsilat tarihi fatura tarihinden önce olamaz."), 400
 
         remaining = inv["total_cents"] - inv["paid_cents"]
         if amount_cents > remaining:

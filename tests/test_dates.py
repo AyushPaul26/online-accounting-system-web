@@ -96,10 +96,16 @@ class TurkeyDateTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/transactions").get_json(), [])
             self.assertEqual(pay("2026-04-01").status_code, 201)
 
-    def test_payment_before_issue_date_is_accepted_as_advance(self):
-        res = self.client.post(f"{self.invoice_url}/payments",
-                               json={"amount_cents": 100, "payment_date": "2026-02-15"})
-        self.assertEqual(res.status_code, 201)
+    def test_payment_before_issue_date_is_rejected(self):
+        def pay(day):
+            return self.client.post(f"{self.invoice_url}/payments", json={"amount_cents": 100, "payment_date": day})
+        for day in ("2026-02-28", "1999-01-01"):
+            res = pay(day)
+            self.assertEqual(res.status_code, 400)
+            self.assertIn("fatura tarihinden", res.get_json()["error"])
+        self.assertEqual(self.client.get("/api/transactions").get_json(), [])
+        self.assertEqual(self.client.get(self.invoice_url).get_json()["status"], "unpaid")
+        self.assertEqual(pay("2026-03-01").status_code, 201)
 
 
 if __name__ == "__main__":

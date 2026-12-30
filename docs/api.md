@@ -374,7 +374,7 @@ Faturaya tahsilat ekler. **Otomatik olarak `transactions` tablosuna `income` (ge
   }
   ```
 
-Kalan bakiyeyi aşan veya `payment_date` değeri bugünden (Türkiye tarihi) ileri olan tahsilat `400` döner. Fatura tarihinden önceki tahsilat (avans) kabul edilir. Fatura düzenleme, iptal, silme ve tahsilat istekleri veritabanında sırayla işlenir; aynı anda gelen tahsilatların toplamı fatura tutarını aşamaz.
+Kalan bakiyeyi aşan veya `payment_date` değeri bugünden (Türkiye tarihi) ileri ya da faturanın `issue_date` tarihinden önce olan tahsilat `400` döner. Fatura düzenleme, iptal, silme ve tahsilat istekleri veritabanında sırayla işlenir; aynı anda gelen tahsilatların toplamı fatura tutarını aşamaz.
 
 ### `DELETE /api/invoices/<id>/payments/<payment_id>`
 Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğu **gelir kaydını** siler ve fatura durumunu kalan tahsilatlara göre yeniden hesaplar (`paid` → `partially_paid` / `unpaid`). Başka işletmenin veya olmayan bir tahsilat için `404` döner.
