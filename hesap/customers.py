@@ -4,6 +4,7 @@ import re
 
 from flask import Blueprint, jsonify, request, session
 
+from hesap.billing import validate_billing_details
 from hesap.db import db, search_pattern
 from hesap.pagination import load_list, requested_page
 from hesap.security import login_required
@@ -11,6 +12,8 @@ from hesap.security import login_required
 
 bp = Blueprint("customers", __name__)
 
+# as_customer bu sütunları bekler.
+CUSTOMER_COLUMNS = "id, name, email, phone, address, tax_office, tax_number, created_at"
 CUSTOMER_ORDER = "ORDER BY name COLLATE NOCASE ASC, id ASC"
 
 
@@ -20,6 +23,9 @@ def as_customer(row):
         "name": row["name"],
         "email": row["email"] or "",
         "phone": row["phone"] or "",
+        "address": row["address"],
+        "tax_office": row["tax_office"],
+        "tax_number": row["tax_number"],
         "created_at": row["created_at"],
     }
 
@@ -54,7 +60,7 @@ def validate_customer(payload):
         cleaned_phone = phone.strip() or None
         if cleaned_phone and len(cleaned_phone) > 30:
             raise ValueError("Telefon numarası en fazla 30 karakter olmalıdır.")
-    return name.strip(), cleaned_email, cleaned_phone
+    return name.strip(), cleaned_email, cleaned_phone, *validate_billing_details(payload)
 
 
 @bp.get("/api/customers")
@@ -71,7 +77,7 @@ def list_customers():
             OR search_key(email) LIKE ? ESCAPE '\' OR search_key(phone) LIKE ? ESCAPE '\')"""
         params.extend([search_pattern(query)] * 3)
     with db() as connection:
-        return jsonify(load_list(connection, "id, name, email, phone, created_at", source,
+        return jsonify(load_list(connection, CUSTOMER_COLUMNS, source,
                                  CUSTOMER_ORDER, params, as_customer, paging))
 
 
@@ -90,8 +96,8 @@ def list_customer_options():
 @login_required
 def get_customer(customer_id):
     with db() as connection:
-        row = connection.execute("""
-            SELECT id, name, email, phone, created_at
+        row = connection.execute(f"""
+            SELECT {CUSTOMER_COLUMNS}
             FROM customers WHERE id=? AND business_id=?
         """, (customer_id, session["business_id"])).fetchone()
     if row is None:
@@ -103,15 +109,15 @@ def get_customer(customer_id):
 @login_required
 def create_customer():
     try:
-        name, email, phone = validate_customer(request.get_json(silent=True))
+        details = validate_customer(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
             cursor = connection.execute("""
-                INSERT INTO customers (business_id, name, email, phone)
-                VALUES (?, ?, ?, ?)
-            """, (business_id, name, email, phone))
-            row = connection.execute("""
-                SELECT id, name, email, phone, created_at
+                INSERT INTO customers (business_id, name, email, phone, address, tax_office, tax_number)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (business_id, *details))
+            row = connection.execute(f"""
+                SELECT {CUSTOMER_COLUMNS}
                 FROM customers WHERE id=?
             """, (cursor.lastrowid,)).fetchone()
         return jsonify(as_customer(row)), 201
@@ -123,18 +129,18 @@ def create_customer():
 @login_required
 def update_customer(customer_id):
     try:
-        name, email, phone = validate_customer(request.get_json(silent=True))
+        details = validate_customer(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
             cursor = connection.execute("""
                 UPDATE customers
-                SET name=?, email=?, phone=?
+                SET name=?, email=?, phone=?, address=?, tax_office=?, tax_number=?
                 WHERE id=? AND business_id=?
-            """, (name, email, phone, customer_id, business_id))
+            """, (*details, customer_id, business_id))
             if cursor.rowcount == 0:
                 return jsonify(error="Müşteri bulunamadı."), 404
-            row = connection.execute("""
-                SELECT id, name, email, phone, created_at
+            row = connection.execute(f"""
+                SELECT {CUSTOMER_COLUMNS}
                 FROM customers WHERE id=?
             """, (customer_id,)).fetchone()
         return jsonify(as_customer(row))

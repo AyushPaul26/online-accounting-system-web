@@ -17,6 +17,7 @@ from database.init_db import (
     DB_PATH, DEMO_PASSWORD, DEMO_USERNAME, SCHEMA_PATH,
     check_password, hash_password, migrate_schema, starter_categories,
 )
+from hesap.billing import store_parties
 
 
 TURKEY_TIME = timezone(timedelta(hours=3))  # Türkiye 2016'dan beri sabit UTC+3 kullanıyor
@@ -114,22 +115,38 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
         ).fetchall()
         cat_map = {(r["name"], r["type"]): r["id"] for r in cat_rows}
 
+        # Fatura bilgileri uydurmadır; kullanıcının girdiği bilgilerin üzerine yazılmaz.
+        connection.execute(
+            """
+            UPDATE businesses SET address = ?, tax_office = ?, tax_number = ?
+            WHERE id = ? AND address = '' AND tax_office = '' AND tax_number = ''
+            """,
+            ("Örnek Mahallesi Deneme Sokak No: 0\nKadıköy / İstanbul", "Örnek", "1234567890", business_id),
+        )
+
         # 1. Müşterileri ekle
         demo_customers = [
-            ("Anadolu Teknoloji A.Ş.", "iletisim@anadoluteknoloji.com.tr", "0212 555 10 20"),
-            ("Marmara Lojistik Ltd.", "muhasebe@marmaralojistik.com", "0216 444 30 40"),
-            ("Ege Tasarım Stüdyosu", "info@egetasarim.co", "0232 333 50 60"),
-            ("Kuzey Yıldızı Danışmanlık", "finans@kuzeyyildizi.com.tr", "0312 222 70 80"),
-            ("Boğaziçi Gıda ve Perakende", "satinalma@bogazicigida.com", "0212 888 90 00"),
-            ("Toros Mühendislik Hizmetleri", "proje@torosmuhendislik.com", "0242 777 11 22"),
+            ("Anadolu Teknoloji A.Ş.", "iletisim@anadoluteknoloji.com.tr", "0212 555 10 20",
+             "Örnek Mahallesi Deneme Sokak No: 1\nÇankaya / Ankara", "Örnek", "1111111111"),
+            ("Marmara Lojistik Ltd.", "muhasebe@marmaralojistik.com", "0216 444 30 40",
+             "Örnek Mahallesi Deneme Sokak No: 2\nTuzla / İstanbul", "Örnek", "2222222222"),
+            ("Ege Tasarım Stüdyosu", "info@egetasarim.co", "0232 333 50 60",
+             "Örnek Mahallesi Deneme Sokak No: 3\nKonak / İzmir", "Örnek", "33333333333"),
+            ("Kuzey Yıldızı Danışmanlık", "finans@kuzeyyildizi.com.tr", "0312 222 70 80",
+             "Örnek Mahallesi Deneme Sokak No: 4\nÇankaya / Ankara", "Örnek", "4444444444"),
+            ("Boğaziçi Gıda ve Perakende", "satinalma@bogazicigida.com", "0212 888 90 00",
+             "Örnek Mahallesi Deneme Sokak No: 5\nBeşiktaş / İstanbul", "Örnek", "5555555555"),
+            ("Toros Mühendislik Hizmetleri", "proje@torosmuhendislik.com", "0242 777 11 22",
+             "Örnek Mahallesi Deneme Sokak No: 6\nMuratpaşa / Antalya", "Örnek", "6666666666"),
         ]
         customer_ids = {}
-        for name, email, phone in demo_customers:
+        for customer in demo_customers:
             cur = connection.execute(
-                "INSERT INTO customers (business_id, name, email, phone) VALUES (?, ?, ?, ?)",
-                (business_id, name, email, phone),
+                "INSERT INTO customers (business_id, name, email, phone, address, tax_office, tax_number) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (business_id, *customer),
             )
-            customer_ids[name] = cur.lastrowid
+            customer_ids[customer[0]] = cur.lastrowid
 
         # 2. Yıllık 12 Aylık Düzenli Gelir ve Gider Hareketleri (Chart.js grafikleri için)
         monthly_plan = [
@@ -270,6 +287,7 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 (business_id, c_id, spec["number"], spec["issue_date"], spec["due_date"], spec["status"]),
             )
             inv_id = cur_inv.lastrowid
+            store_parties(connection, inv_id)
             inv_count += 1
 
             for desc, qty, unit_cents in spec["items"]:

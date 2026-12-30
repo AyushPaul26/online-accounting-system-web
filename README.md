@@ -12,6 +12,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Gelir ve gider ekleme, düzenleme ve silme; kategorize edilmiş ilişkisel SQLite kaydı.
 - Gelir ve gider kategorilerini ekleme, yeniden adlandırma ve silme; silinen kategorinin kayıtları seçilen kategoriye taşınır.
 - Müşteri (`customers`) ekleme, arama, düzenleme ve silme.
+- İşletmenin ve müşterilerin adres, vergi dairesi ve vergi/T.C. kimlik numarası; her fatura ve PDF'i, kesildiği günkü bilgileri saklar.
 - Fatura (`invoices`) ve satır kalemleri (`invoice_items`) oluşturma, vade ve durum (`unpaid`, `partially_paid`, `paid`, `cancelled`) takibi.
 - Fatura detay penceresinden fatura düzenleme, iptal etme, silme ve PDF indirme (tahsilat girilmiş faturalar düzenlenemez, iptal edilemez ve silinemez).
 - Gelir-gider ve fatura listelerinin başlığındaki **CSV indir** düğmeleri (gelir-gider dışa aktarımı seçili tür ve ay filtresini uygular).
@@ -74,6 +75,8 @@ Yanıtlarda `Content-Security-Policy` başlığı gönderilir: tarayıcı yalnı
 ## Veritabanı güncellemeleri
 
 Açılışta `hesap.db` otomatik olarak güncellenir (`database/init_db.py` içindeki `migrate_schema`). Eski sürümde KDV, `KDV (%20)` adlı ayrı bir fatura kalemi olarak saklanıyordu; bu satırlar yeni `invoices.vat_rate` sütununa dönüştürülür ve fatura toplamları değişmez. Dönüştürme yalnızca tutarı birebir uyuşan satırlarda yapılır.
+
+Adres ve vergi bilgisi alanları eski veritabanlarına boş olarak eklenir. Bu sürümden önce kesilmiş faturalar, düzenlenmedikçe işletmenin ve müşterinin güncel bilgilerini gösterir.
 
 ## Otomatik Testler
 
@@ -139,7 +142,7 @@ online-accounting-system-web/
 ├── database/
 │   ├── init_db.py           # SQLite tablolarını kurar ve günceller (hesap oluşturmaz)
 │   ├── seed_demo.py         # Sunum ve test için 12 aylık örnek veri yükleyici
-│   └── schema.sql           # İlişkisel tablo tanımları (8 tablo)
+│   └── schema.sql           # İlişkisel tablo tanımları (9 tablo)
 ├── docs/
 │   ├── api.md               # Detaylı REST API referansı ve ER diyagramı
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
@@ -148,6 +151,8 @@ online-accounting-system-web/
 │   ├── api_request.py       # JSON gövdelerini okur, geçersiz karakterleri reddeder
 │   ├── app.py               # Uygulamayı kurar, Blueprint'leri ve hata yanıtlarını bağlar
 │   ├── auth.py              # Giriş, kayıt, şifre ve kurtarma kodu uçları
+│   ├── billing.py           # Adres ve vergi bilgisi kuralları, faturada saklanan taraf bilgileri
+│   ├── business.py          # İşletme bilgileri uçları
 │   ├── categories.py        # Gelir ve gider kategorisi uçları
 │   ├── config.py            # Dosya yolları, .env ve HESAP_* ayarları
 │   ├── customers.py         # Müşteri uçları
@@ -196,6 +201,8 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `POST` | `/api/auth/recovery-code` | Mevcut şifreyle yeni kurtarma kodu oluşturur |
 | `POST` | `/api/auth/recover` | Kurtarma koduyla yeni şifre belirler ve oturum açar |
 | `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı, işletme adını ve kurtarma kodu olup olmadığını döner |
+| `GET` | `/api/business` | İşletmenin faturalarda görünen adını, adresini ve vergi bilgilerini döner |
+| `PUT` | `/api/business` | İşletme bilgilerini günceller |
 | `GET` | `/api/transactions` | İşlemleri listeler; arama (`?q=`), tür (`type`), kategori (`category_id`) ve aya (`month`) göre filtreler, sayfalanabilir (`limit`, `page`) |
 | `POST` | `/api/transactions` | Gelir veya gider kaydı ekler |
 | `PUT` | `/api/transactions/<id>` | İşlem kaydını günceller |
@@ -211,7 +218,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `PUT` | `/api/customers/<id>` | Müşteri bilgilerini günceller |
 | `DELETE` | `/api/customers/<id>` | Müşteri kaydını siler |
 | `GET` | `/api/invoices` | Faturaları listeler; arama (`?q=`), müşteri, durum (`overdue` dahil), ay ve vade aralığına (`due_from`, `due_to`) göre filtreler, sayfalanabilir (`limit`, `page`) |
-| `GET` | `/api/invoices/<id>` | Fatura detayını, kalemlerini ve tahsilatlarını döner |
+| `GET` | `/api/invoices/<id>` | Fatura detayını, kalemlerini, tahsilatlarını ve saklanan işletme/müşteri bilgilerini döner |
 | `POST` | `/api/invoices` | Fatura ve satır kalemlerini oluşturur (`vat_rate`: 0, 1, 10 veya 20) |
 | `PUT` | `/api/invoices/<id>` | Fatura ve kalemlerini günceller |
 | `POST` | `/api/invoices/<id>/cancel` | Faturayı iptal durumuna alır |

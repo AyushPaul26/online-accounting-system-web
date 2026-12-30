@@ -86,6 +86,21 @@ class SeedSafetyTests(unittest.TestCase):
             code = seed_demo.main(args)
         return code, out.getvalue() + err.getvalue()
 
+    def test_demo_invoices_keep_the_parties_and_own_details_are_not_overwritten(self):
+        seed_demo_data(self.db_path)
+        self.assertEqual(self.execute("""
+            SELECT COUNT(*) FROM invoices i
+            JOIN invoice_parties p ON p.invoice_id = i.id
+            JOIN customers c ON c.id = i.customer_id AND c.name = p.customer_name AND c.tax_number = p.customer_tax_number
+            JOIN businesses b ON b.id = i.business_id AND b.address = p.seller_address
+            WHERE c.address != '' AND b.address != ''
+        """), [(6,)])
+        self.execute("UPDATE businesses SET address = '', tax_number = '9999999999'")
+        seed_demo_data(self.db_path, reset=True)
+        self.assertEqual(self.execute("SELECT address, tax_number FROM businesses"), [("", "9999999999")])
+        self.assertEqual(self.execute("SELECT DISTINCT seller_tax_number FROM invoice_parties"), [("9999999999",)])
+        self.assertEqual(self.execute("SELECT COUNT(*) FROM invoice_parties"), [(6,)])
+
     def test_second_run_without_reset_changes_nothing(self):
         self.assertEqual(self.run_cli()[0], 0)
         self.execute("INSERT INTO customers (business_id, name) SELECT id, 'Gerçek Müşteri' FROM businesses")

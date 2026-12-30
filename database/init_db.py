@@ -81,8 +81,36 @@ def _add_invoice_item_index(connection: sqlite3.Connection) -> None:
         connection.execute("CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items (invoice_id)")
 
 
+def _add_billing_details(connection: sqlite3.Connection) -> None:
+    """Add empty address and tax fields, and the table with the parties of each new invoice."""
+    for table in ("businesses", "customers"):
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        for column in ("address", "tax_office", "tax_number"):
+            if columns and column not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    if connection.execute("PRAGMA table_info(invoices)").fetchone():
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS invoice_parties (
+                invoice_id INTEGER PRIMARY KEY REFERENCES invoices(id) ON DELETE CASCADE,
+                seller_name TEXT NOT NULL,
+                seller_address TEXT NOT NULL,
+                seller_tax_office TEXT NOT NULL,
+                seller_tax_number TEXT NOT NULL,
+                customer_name TEXT NOT NULL,
+                customer_email TEXT NOT NULL,
+                customer_phone TEXT NOT NULL,
+                customer_address TEXT NOT NULL,
+                customer_tax_office TEXT NOT NULL,
+                customer_tax_number TEXT NOT NULL
+            )
+        """)
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
+
+    v6: address and tax fields of businesses and customers, and ``invoice_parties``.
+    Existing invoices get no row there; they keep showing the current details.
 
     v5: index on ``invoice_items.invoice_id``; no record changes.
 
@@ -97,6 +125,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
     _add_session_keys(connection)
     _add_recovery_codes(connection)
     _add_invoice_item_index(connection)
+    _add_billing_details(connection)
     columns = {row[1] for row in connection.execute("PRAGMA table_info(invoices)")}
     if not columns or "vat_rate" in columns:
         return

@@ -7,7 +7,7 @@ from flask import Flask
 from werkzeug.exceptions import HTTPException
 from werkzeug.routing import IntegerConverter
 
-from hesap import auth, categories, customers, invoices, pages, reports, summary, transactions
+from hesap import auth, business, categories, customers, invoices, pages, reports, summary, transactions
 from hesap.api_request import ApiRequest, InvalidTextError
 from hesap.config import load_secret_key
 from hesap.db import MAX_INTEGER
@@ -39,6 +39,6 @@ def create_app(import_name):
     app.register_error_handler(InvalidTextError, handle_invalid_text)
     app.register_error_handler(HTTPException, handle_http_error)
     app.register_error_handler(Exception, handle_unexpected_error)
-    for module in (pages, auth, categories, transactions, customers, invoices, summary, reports):
+    for module in (pages, auth, business, categories, transactions, customers, invoices, summary, reports):
         app.register_blueprint(module.bp)
     return app

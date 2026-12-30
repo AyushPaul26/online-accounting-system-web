@@ -1,0 +1,48 @@
+"""Settings of the signed-in user's business."""
+
+from flask import Blueprint, jsonify, request, session
+
+from hesap.billing import has_control_characters, validate_billing_details
+from hesap.db import db
+from hesap.security import login_required
+
+
+bp = Blueprint("business", __name__)
+
+
+def validate_business(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("İstek gövdesi geçersiz.")
+    name = payload.get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+        raise ValueError("İşletme adı 1–100 karakter arasında olmalıdır.")
+    if has_control_characters(name):
+        raise ValueError("İşletme adı satır sonu veya kontrol karakteri içeremez.")
+    return name.strip(), *validate_billing_details(payload)
+
+
+def load_business(connection):
+    return dict(connection.execute(
+        "SELECT name, address, tax_office, tax_number FROM businesses WHERE id = ?", (session["business_id"],)
+    ).fetchone())
+
+
+@bp.get("/api/business")
+@login_required
+def get_business():
+    with db() as connection:
+        return jsonify(load_business(connection))
+
+
+@bp.put("/api/business")
+@login_required
+def update_business():
+    try:
+        details = validate_business(request.get_json(silent=True))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    with db() as connection:
+        connection.execute(
+            "UPDATE businesses SET name = ?, address = ?, tax_office = ?, tax_number = ? WHERE id = ?",
+            (*details, session["business_id"]))
+        return jsonify(load_business(connection))

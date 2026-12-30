@@ -21,12 +21,16 @@ erDiagram
     customers ||--o{ invoices : "alıcıdır"
     invoices ||--|{ invoice_items : "içerir"
     invoices ||--o{ invoice_payments : "ödemesi yapılır"
+    invoices ||--o| invoice_parties : "kesildiği günkü bilgiler"
     transactions ||--o| invoice_payments : "gelir kaydı oluşturur"
 
     businesses {
         INTEGER id PK
         TEXT name
         TEXT currency "TRY"
+        TEXT address
+        TEXT tax_office
+        TEXT tax_number "10 veya 11 hane"
         TEXT created_at
     }
     users {
@@ -59,6 +63,9 @@ erDiagram
         TEXT name
         TEXT email
         TEXT phone
+        TEXT address
+        TEXT tax_office
+        TEXT tax_number "10 veya 11 hane"
         TEXT created_at
     }
     invoices {
@@ -77,6 +84,19 @@ erDiagram
         TEXT description
         INTEGER quantity
         INTEGER unit_amount_cents
+    }
+    invoice_parties {
+        INTEGER invoice_id PK, FK
+        TEXT seller_name
+        TEXT seller_address
+        TEXT seller_tax_office
+        TEXT seller_tax_number
+        TEXT customer_name
+        TEXT customer_email
+        TEXT customer_phone
+        TEXT customer_address
+        TEXT customer_tax_office
+        TEXT customer_tax_number
     }
     invoice_payments {
         INTEGER id PK
@@ -186,7 +206,38 @@ Oturumdaki kullanıcıyı, **kendi işletmesinin adını** (kenar çubuğunda g�
 
 ---
 
-## 4. Gelir ve Gider İşlemleri (`Transactions`)
+## 4. İşletme Bilgileri (`Business`)
+
+### `GET /api/business`
+Oturumdaki işletmenin faturalarda görünen bilgilerini döner. Girilmemiş alanlar `""` olur.
+- **Başarılı Yanıt (`200 OK`):**
+  ```json
+  {
+    "name": "Örnek Atölye Ltd.",
+    "address": "Deneme Sokak No: 1\nKadıköy / İstanbul",
+    "tax_office": "Kadıköy",
+    "tax_number": "1234567890"
+  }
+  ```
+
+### `PUT /api/business`
+İşletme bilgilerini değiştirir. Gövde ve yanıt (`200 OK`) `GET` ile aynı biçimdedir. Verilmeyen veya `null` olan isteğe bağlı alan boşaltılır. Daha önce kesilmiş faturalardaki [satıcı bilgisi](#faturadaki-taraf-bilgileri) değişmez.
+- `name` zorunludur: 1–100 karakter, tek satır.
+- `address`, `tax_office` ve `tax_number` aşağıdaki kurallara uyar.
+- **Geçersiz İstek (`400 Bad Request`):** Kurallardan birine uyulmazsa hiçbir alan değişmez.
+
+### Adres ve Vergi Bilgisi Kuralları
+İşletme ve müşteride aynıdır; üç alan da isteğe bağlı metindir. Baştaki ve sondaki boşluklar silinir.
+
+| Alan | Kural |
+|---|---|
+| `address` | En çok 300 karakter ve 5 satır. `\r\n`, `\n` olarak saklanır; başka kontrol karakteri kabul edilmez. |
+| `tax_office` | En çok 60 karakter, tek satır. |
+| `tax_number` | Boşluklar atılır; yalnızca 0–9 rakamlarından oluşan 10 (vergi no) veya 11 (T.C. kimlik no) hane. Numaranın gerçekliği denetlenmez. |
+
+---
+
+## 5. Gelir ve Gider İşlemleri (`Transactions`)
 
 ### `GET /api/transactions`
 Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (en yeniden eskiye) listeler. [Sayfalanabilir](#sayfalama).
@@ -249,7 +300,7 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 
 ---
 
-## 5. Kategoriler (`Categories`)
+## 6. Kategoriler (`Categories`)
 
 Her işletmenin kendi gelir ve gider kategorileri vardır; kayıt sırasında başlangıç kategorileri oluşturulur. İşlemler kategoriye `id` ile bağlıdır: ad değişince eski kayıtlarda, grafiklerde, CSV ve PDF'te yeni ad görünür.
 
@@ -290,7 +341,7 @@ Kategoriyi siler. İçinde kayıt varsa kayıtlar önce `move_to` kategorisine t
 
 ---
 
-## 6. Müşteri Yönetimi (`Customers`)
+## 7. Müşteri Yönetimi (`Customers`)
 
 ### `GET /api/customers`
 İşletmeye kayıtlı müşterileri alfabetik sırayla listeler. [Sayfalanabilir](#sayfalama).
@@ -304,6 +355,9 @@ Kategoriyi siler. İçinde kayıt varsa kayıtlar önce `move_to` kategorisine t
       "name": "Anadolu Teknoloji A.Ş.",
       "email": "iletisim@anadoluteknoloji.com.tr",
       "phone": "0212 555 10 20",
+      "address": "Örnek Mahallesi Deneme Sokak No: 1\nÇankaya / Ankara",
+      "tax_office": "Örnek",
+      "tax_number": "1111111111",
       "created_at": "2026-11-09 15:30:00"
     }
   ]
@@ -317,19 +371,22 @@ Seçim kutuları için işletmenin bütün müşterilerini, listeyle aynı sıra
 Tekil müşteri bilgisini döner (`200 OK` veya `404 Not Found`).
 
 ### `POST /api/customers`
-Yeni müşteri oluşturur. `email` isteğe bağlıdır; verilirse `ad@alan.uzantı` biçiminde ve boşluksuz olmalıdır, aksi halde `400` döner.
+Yeni müşteri oluşturur. `email` isteğe bağlıdır; verilirse `ad@alan.uzantı` biçiminde ve boşluksuz olmalıdır, aksi halde `400` döner. `address`, `tax_office` ve `tax_number` için [işletmeyle aynı kurallar](#adres-ve-vergi-bilgisi-kuralları) geçerlidir.
 - **İstek Gövdesi:**
   ```json
   {
     "name": "Marmara Lojistik Ltd.",
     "email": "muhasebe@marmaralojistik.com",
-    "phone": "0216 444 30 40"
+    "phone": "0216 444 30 40",
+    "address": "Örnek Mahallesi Deneme Sokak No: 2\nTuzla / İstanbul",
+    "tax_office": "Örnek",
+    "tax_number": "2222222222"
   }
   ```
 - **Başarılı Yanıt (`201 Created`):** Oluşturulan müşteri nesnesini döner.
 
 ### `PUT /api/customers/<id>`
-Müşteri bilgilerini günceller (`200 OK`).
+Müşteri bilgilerini günceller (`200 OK`). Gövde `POST` ile aynıdır; verilmeyen isteğe bağlı alan boşaltılır. Daha önce kesilmiş faturalardaki [müşteri bilgisi](#faturadaki-taraf-bilgileri) değişmez.
 
 ### `DELETE /api/customers/<id>`
 Müşteriyi siler (`204 No Content`).
@@ -337,7 +394,7 @@ Müşteriyi siler (`204 No Content`).
 
 ---
 
-## 7. Fatura ve Tahsilat Yönetimi (`Invoices & Payments`)
+## 8. Fatura ve Tahsilat Yönetimi (`Invoices & Payments`)
 
 ### `GET /api/invoices`
 Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden eskiye listeler. [Sayfalanabilir](#sayfalama).
@@ -373,7 +430,7 @@ Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden e
   ```
 
 ### `GET /api/invoices/<id>`
-Faturanın kalemlerini (`items`) ve tahsilat geçmişini (`payments`) içeren tam detayını döner.
+Faturanın kalemlerini (`items`), tahsilat geçmişini (`payments`) ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   {
@@ -415,9 +472,28 @@ Faturanın kalemlerini (`items`) ve tahsilat geçmişini (`payments`) içeren ta
         "transaction_id": 84,
         "created_at": "2026-11-09 15:41:00"
       }
-    ]
+    ],
+    "seller": {
+      "name": "Örnek Atölye Ltd.",
+      "address": "Deneme Sokak No: 1\nKadıköy / İstanbul",
+      "tax_office": "Kadıköy",
+      "tax_number": "1234567890"
+    },
+    "customer": {
+      "name": "Anadolu Teknoloji A.Ş.",
+      "email": "iletisim@anadoluteknoloji.com.tr",
+      "phone": "0212 555 10 20",
+      "address": "Örnek Mahallesi Deneme Sokak No: 1\nÇankaya / Ankara",
+      "tax_office": "Örnek",
+      "tax_number": "1111111111"
+    }
   }
   ```
+
+#### Faturadaki Taraf Bilgileri
+Her fatura, kesildiği andaki işletme (`seller`) ve müşteri (`customer`) bilgilerini saklar. İşletme veya müşteri sonradan değişse de faturanın bu alanları ve PDF'i aynı kalır; fatura düzenlenirse (`PUT`) bilgiler o anki haliyle yenilenir. Bu özellikten önce kesilmiş ve o zamandan beri düzenlenmemiş faturalarda saklanan bilgi yoktur; onlar güncel bilgileri gösterir. Boş alanlar `""` olur.
+
+`customer_name` ve `customer_email` ile fatura listesi, arama ve CSV müşterinin **güncel** bilgisini kullanır.
 
 ### `POST /api/invoices`
 Müşteriye yeni fatura ve satır kalemleri oluşturur.
@@ -445,7 +521,7 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
 - **Başarılı Yanıt (`201 Created`):** Oluşturulan fatura detay nesnesi (ör. `subtotal_cents: 1500000`, `vat_rate: 20`, `vat_cents: 300000`, `total_cents: 1800000`).
 
 ### `PUT /api/invoices/<id>`
-Henüz tahsilat yapılmamış bir faturayı ve kalemlerini günceller (`200 OK`).
+Henüz tahsilat yapılmamış bir faturayı ve kalemlerini günceller (`200 OK`). Faturada saklanan [taraf bilgileri](#faturadaki-taraf-bilgileri) de yenilenir.
 
 ### `POST /api/invoices/<id>/cancel`
 Tahsilatı bulunmayan faturayı iptal (`cancelled`) durumuna çeker (`200 OK`).
@@ -492,7 +568,7 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 
 ---
 
-## 8. Özet Paneli ve Chart.js Analitik (`Dashboard`)
+## 9. Özet Paneli ve Chart.js Analitik (`Dashboard`)
 
 ### `GET /api/dashboard/summary`
 Özet kartlarını, **Chart.js** için 12 aylık gelir/gider/kâr-zarar serisini, kategori bazlı gider dağılımını ve son listeleri tek seferde döner.
@@ -546,13 +622,13 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 
 ---
 
-## 9. Raporlama ve Dışa Aktarma (`Excel CSV & PDF Export`)
+## 10. Raporlama ve Dışa Aktarma (`Excel CSV & PDF Export`)
 
 | Yöntem | Uç Nokta | Format | Açıklama |
 |---|---|---|---|
 | `GET` | `/api/reports/transactions/export?q=&type=&category_id=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. Filtreler, sıralama ve `400` hataları `GET /api/transactions` ile aynıdır; parametresiz çağrı bütün işlemleri verir. |
 | `GET` | `/api/reports/invoices/export?q=&customer_id=&status=&month=&due_from=&due_to=` | `text/csv` (UTF-8 BOM) | Fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. Parametreler, sıralama ve `400` hataları `GET /api/invoices` ile aynıdır; parametresiz çağrı bütün faturaları verir. |
-| `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
-| `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu PDF olarak indirir. |
+| `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. İşletme ve müşteri bilgileri `GET /api/invoices/<id>` yanıtındaki `seller` ve `customer` ile aynıdır; boş alanlar yazılmaz. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
+| `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu güncel işletme adıyla PDF olarak indirir. |
 
 CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, kategori, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.
