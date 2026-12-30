@@ -1,32 +1,33 @@
 """Local Flask API for the Hesap income and expense screen."""
 
 import csv
-from datetime import date, datetime  # noqa: F401 (datetime: testler server.datetime değerini değiştirir)
-from functools import wraps
+from datetime import date, datetime  # noqa: F401
 import io
 import os
 import re
-import secrets
-import sqlite3
+import sqlite3  # noqa: F401
 import sys
 import threading
-import time
+import time  # noqa: F401
 from types import ModuleType
 import unicodedata
 from urllib.parse import quote
 
-from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
+from flask import Response, jsonify, request, session
 from werkzeug.middleware.proxy_fix import ProxyFix
-from werkzeug.exceptions import HTTPException
-
-from database.init_db import DEMO_PASSWORD, check_password, hash_password
 
 # Bu dosyada kullanılmayan adlar testler ve e2e altyapısı için dışa açılır (bkz. _ServerModule).
-from hesap.config import (
-    FONT_DIR, ROOT, SECRET_KEY_PLACEHOLDER, load_dotenv, load_secret_key, trusted_proxy_count,  # noqa: F401
+from hesap.app import create_app
+from hesap.auth import check_password, hash_password, normalize_recovery_code, starter_categories  # noqa: F401
+from hesap.config import (  # noqa: F401
+    FONT_DIR, ROOT, SECRET_KEY_PLACEHOLDER, load_dotenv, load_secret_key, trusted_proxy_count,
 )
 from hesap.dates import ZoneInfo, ZoneInfoNotFoundError, load_app_timezone, today_local  # noqa: F401
 from hesap.db import DB_PATH, db, ensure_database_schema, lock_for_write, search_pattern  # noqa: F401
+from hesap.security import (  # noqa: F401
+    _AUTH_ATTEMPTS, AUTH_RATE_LIMIT_MAX_ATTEMPTS, AUTH_RATE_LIMIT_MAX_PER_ADDRESS, AUTH_RATE_LIMIT_WINDOW_SECONDS,
+    clear_rate_limits, login_required,
+)
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -57,14 +58,7 @@ sys.modules[__name__].__class__ = _ServerModule
 
 
 load_dotenv()
-app = Flask(__name__, static_folder=None)
-app.secret_key = load_secret_key()
-app.config.update(
-    HTTPS_MODE=os.environ.get("HESAP_HTTPS", "0") == "1",
-    SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("HESAP_HTTPS", "0") == "1",
-)
+app = create_app(__name__)
 
 ALLOWED_VAT_RATES = (0, 1, 10, 20)
 MAX_INVOICE_SUBTOTAL_CENTS = 9_999_999_999_999
@@ -80,12 +74,6 @@ INVOICE_AMOUNTS_SQL = (
     f"{_SUBTOTAL_SQL} + ({_SUBTOTAL_SQL} * i.vat_rate + 50) / 100 AS total_cents"
 )
 
-AUTH_RATE_LIMIT_MAX_ATTEMPTS = 10
-AUTH_RATE_LIMIT_MAX_PER_ADDRESS = 50  # bir adresin bütün kullanıcı adlarındaki toplam hatalı girişi
-AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
-_AUTH_ATTEMPTS = {}
-_AUTH_LOCK = threading.Lock()
-
 
 def trust_proxies(count):
     """Take the visitor address from the last ``count`` X-Forwarded-For entries."""
@@ -94,222 +82,6 @@ def trust_proxies(count):
 
 
 trust_proxies(trusted_proxy_count())
-
-
-def clear_rate_limits():
-    """Clear in-memory rate-limit counters (used by tests)."""
-    with _AUTH_LOCK:
-        _AUTH_ATTEMPTS.clear()
-
-
-def _auth_limits():
-    """Return the (counter key, limit) pairs that apply to the current request."""
-    address = request.remote_addr or "127.0.0.1"
-    if request.endpoint in ("change_password", "create_recovery_code"):
-        # Hesaba bağlı ortak sayaç: çalınmış bir oturum adres veya uç değiştirerek sınırı aşamaz.
-        return [(("current_password", session["user_id"]), AUTH_RATE_LIMIT_MAX_ATTEMPTS)]
-    if request.endpoint not in ("login", "recover_account"):
-        return [((request.endpoint, address), AUTH_RATE_LIMIT_MAX_ATTEMPTS)]
-    data = request.get_json(silent=True)
-    username = data.get("username") if isinstance(data, dict) else None
-    username = username.strip().lower()[:40] if isinstance(username, str) else ""
-    return [
-        ((request.endpoint, address, username), AUTH_RATE_LIMIT_MAX_ATTEMPTS),
-        ((request.endpoint, address), AUTH_RATE_LIMIT_MAX_PER_ADDRESS),
-    ]
-
-
-def _is_failed_attempt(status):
-    """Whether a finished request stays in the count (``status`` is None if it raised)."""
-    if request.endpoint == "login":
-        return status is None or status >= 400
-    if request.endpoint in ("change_password", "create_recovery_code", "recover_account"):
-        return status == 403  # yalnızca hatalı şifre veya kurtarma kodu
-    return True
-
-
-def rate_limit_auth(function):
-    """Sliding-window brute-force protection for authentication endpoints.
-
-    Every attempt is counted before it runs, so parallel guesses cannot slip
-    through; requests that were not a failed guess are then taken back out.
-    Registrations always count, because mass sign-ups are successful requests.
-    """
-    @wraps(function)
-    def wrapped(*args, **kwargs):
-        now = time.monotonic()
-        cutoff = now - AUTH_RATE_LIMIT_WINDOW_SECONDS
-        limits = _auth_limits()
-        with _AUTH_LOCK:
-            for key in list(_AUTH_ATTEMPTS):
-                recent = [ts for ts in _AUTH_ATTEMPTS[key] if ts > cutoff]
-                if recent:
-                    _AUTH_ATTEMPTS[key] = recent
-                else:
-                    del _AUTH_ATTEMPTS[key]
-            blocked = any(len(_AUTH_ATTEMPTS.get(key, ())) >= limit for key, limit in limits)
-            if not blocked:
-                for key, _ in limits:
-                    _AUTH_ATTEMPTS.setdefault(key, []).append(now)
-        if blocked:
-            resp = jsonify(error="Çok fazla deneme yapıldı. Lütfen 1 dakika bekleyip tekrar deneyin.")
-            resp.status_code = 429
-            resp.headers["Retry-After"] = str(AUTH_RATE_LIMIT_WINDOW_SECONDS)
-            return resp
-        status = None
-        try:
-            response = app.make_response(function(*args, **kwargs))
-            status = response.status_code
-            return response
-        finally:
-            if not _is_failed_attempt(status):
-                with _AUTH_LOCK:
-                    for key, _ in limits:
-                        history = _AUTH_ATTEMPTS.get(key, [])
-                        if now in history:
-                            history.remove(now)
-                        if not history:
-                            _AUTH_ATTEMPTS.pop(key, None)
-    return wrapped
-
-
-# Bütün script ve stiller kendi dosyalarımızdan gelir; satır içi kod çalışmaz.
-CONTENT_SECURITY_POLICY = "; ".join((
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self'",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'self'",
-))
-
-
-@app.after_request
-def apply_security_headers(response):
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
-    if app.config["HTTPS_MODE"]:
-        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
-    return response
-
-
-def start_session(user):
-    """Bind the cookie to one specific user row, not just to reusable numeric ids."""
-    session.clear()
-    for field in ("user_id", "username", "business_id", "session_key"):
-        session[field] = user[field]
-
-
-def has_valid_session():
-    """True when the cookie still matches the user and business in the database.
-
-    SQLite can hand out a deleted id again, so ids alone do not prove identity;
-    the random ``users.session_key`` does.
-    """
-    user_id, business_id, session_key = (session.get(k) for k in ("user_id", "business_id", "session_key"))
-    if not user_id or not business_id or not isinstance(session_key, str) or not session_key:
-        return False
-    with db() as connection:
-        user = connection.execute(
-            "SELECT session_key FROM users WHERE id = ? AND business_id = ?", (user_id, business_id)
-        ).fetchone()
-    return user is not None and secrets.compare_digest(user["session_key"].encode(), session_key.encode())
-
-
-def login_required(function):
-    @wraps(function)
-    def wrapped(*args, **kwargs):
-        if not has_valid_session():
-            session.clear()
-            return jsonify(error="Oturum açmanız gerekiyor."), 401
-        return function(*args, **kwargs)
-    return wrapped
-
-
-def starter_categories(connection, business_id):
-    names = [("Hizmet geliri", "income"), ("Ürün satışı", "income"),
-             ("Diğer gelirler", "income"), ("Kira", "expense"),
-             ("Faturalar", "expense"), ("Ulaşım", "expense"),
-             ("Ekipman", "expense"), ("Personel", "expense"),
-             ("Diğer giderler", "expense")]
-    connection.executemany(
-        "INSERT OR IGNORE INTO categories (business_id, name, type) VALUES (?, ?, ?)",
-        [(business_id, name, kind) for name, kind in names],
-    )
-
-
-def password_rule_error(password):
-    """Message for a password that breaks the rules for new passwords, else None."""
-    if len(password) < 8:
-        return "Şifre en az 8 karakter olmalıdır."
-    if len(password) > 128:
-        return "Şifre en fazla 128 karakter olabilir."
-    try:
-        password.encode()
-    except UnicodeEncodeError:
-        return "Şifre geçersiz bir karakter içeriyor."
-    return None
-
-
-RECOVERY_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32: I, L, O ve U yok
-# Kodu olmayan veya bilinmeyen kullanıcıda da aynı süre hash hesaplansın diye; hiçbir kodla eşleşmez.
-DUMMY_HASH = f"pbkdf2_sha256$260000${'0' * 32}${'0' * 64}"
-DEMO_BLOCKED_MESSAGE = "Varsayılan şifreli demo hesabı üretim modunda kullanılamaz."
-
-
-def new_recovery_code():
-    """Random 80-bit code as shown to the user: XXXX-XXXX-XXXX-XXXX."""
-    return "-".join("".join(secrets.choice(RECOVERY_CODE_ALPHABET) for _ in range(4)) for _ in range(4))
-
-
-def normalize_recovery_code(text):
-    """Form that is hashed: ignores case, spaces and dashes, and accepts O as 0 and I/L as 1."""
-    return re.sub(r"[\s-]", "", text).upper().translate(str.maketrans("OIL", "011"))
-
-
-def recovery_code_response(status=200, **fields):
-    """JSON answer that contains a recovery code; browsers and proxies must not keep it."""
-    response = jsonify(**fields)
-    response.status_code = status
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@app.errorhandler(sqlite3.OperationalError)
-def handle_database_error(error):
-    if "locked" not in str(error):
-        return handle_unexpected_error(error)
-    return jsonify(error="Veritabanı şu anda meşgul. Lütfen birkaç saniye sonra tekrar deneyin."), 409
-
-
-API_ERROR_MESSAGES = {
-    404: "İstenen adres bulunamadı.",
-    405: "Bu adres için istek yöntemi desteklenmiyor.",
-    500: "Sunucuda beklenmeyen bir hata oluştu.",
-}
-
-
-@app.errorhandler(HTTPException)
-def handle_http_error(error):
-    """Keep Flask's own errors (404, 405, ...) in JSON for API clients."""
-    if not request.path.startswith("/api/"):
-        return error
-    response = error.get_response()
-    response.data = jsonify(error=API_ERROR_MESSAGES.get(error.code, "İstek işlenemedi.")).data
-    response.content_type = "application/json"
-    return response
-
-
-@app.errorhandler(Exception)
-def handle_unexpected_error(error):
-    """Log the traceback and answer API clients with JSON, also in debug mode."""
-    if not request.path.startswith("/api/"):
-        raise error
-    app.logger.error("Beklenmeyen hata: %s %s", request.method, request.path, exc_info=error)
-    return jsonify(error=API_ERROR_MESSAGES[500]), 500
 
 
 def as_record(row):
@@ -516,263 +288,6 @@ def category_id(connection, business_id, kind, category):
     if row is None:
         raise ValueError("Bu işlem türü için kategori bulunamadı.")
     return row["id"]
-
-
-@app.get("/")
-def index():
-    if not has_valid_session():
-        return redirect("/giris")
-    return send_from_directory(ROOT, "index.html")
-
-
-@app.get("/giris")
-def login_page():
-    if has_valid_session():
-        return redirect("/")
-    return send_from_directory(ROOT, "login.html")
-
-
-@app.post("/api/auth/login")
-@rate_limit_auth
-def login():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify(error="İstek gövdesi geçersiz."), 400
-    username = data.get("username", "")
-    password = data.get("password", "")
-    if not isinstance(username, str) or not isinstance(password, str):
-        return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
-    with db() as connection:
-        user = connection.execute(
-            "SELECT id AS user_id, username, password_hash, business_id, session_key FROM users WHERE username=?",
-            (username.strip(),),
-        ).fetchone()
-    if not user or not check_password(user["password_hash"], password):
-        return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
-    if app.config["HTTPS_MODE"] and password == DEMO_PASSWORD:
-        return jsonify(error=DEMO_BLOCKED_MESSAGE), 403
-    start_session(user)
-    return jsonify(username=user["username"])
-
-
-@app.post("/api/auth/register")
-@rate_limit_auth
-def register():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify(error="İstek gövdesi geçersiz."), 400
-    username, password = data.get("username", ""), data.get("password", "")
-    if not isinstance(username, str) or not isinstance(password, str):
-        return jsonify(error="Kullanıcı adı ve şifre gerekli."), 400
-    username = username.strip()
-    if not re.fullmatch(r"[A-Za-z0-9_]{3,40}", username):
-        return jsonify(error="Kullanıcı adı 3–40 karakter olmalı; İngilizce harf, sayı veya _ kullanın."), 400
-    rule_error = password_rule_error(password)
-    if rule_error:
-        return jsonify(error=rule_error), 400
-    code = new_recovery_code()
-    # Yavaş PBKDF2 hesapları yazma kilidi alınmadan önce yapılır.
-    password_hash, code_hash = hash_password(password), hash_password(normalize_recovery_code(code))
-    try:
-        with db() as connection:
-            cursor = connection.execute("INSERT INTO businesses (name) VALUES (?)", (f"{username} işletmesi",))
-            business_id = cursor.lastrowid
-            connection.execute(
-                "INSERT INTO users (username, password_hash, business_id, session_key, recovery_code_hash) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (username, password_hash, business_id, secrets.token_hex(16), code_hash),
-            )
-            starter_categories(connection, business_id)
-            user = connection.execute(
-                "SELECT id AS user_id, username, business_id, session_key FROM users WHERE business_id=?",
-                (business_id,),
-            ).fetchone()
-    except sqlite3.IntegrityError:
-        return jsonify(error="Bu kullanıcı adı zaten kullanılıyor."), 409
-    start_session(user)
-    return recovery_code_response(
-        201, username=username, recovery_code=code, message="Kayıt başarılı. Hesabınız açılıyor…")
-
-
-@app.post("/api/auth/password")
-@login_required
-@rate_limit_auth
-def change_password():
-    """Change the password and close every other session of this user."""
-    data = request.get_json(silent=True)  # yalnızca application/json; HTML formu kabul edilmez
-    if not isinstance(data, dict):
-        return jsonify(error="İstek gövdesi geçersiz."), 400
-    current, new = data.get("current_password"), data.get("new_password")
-    if not isinstance(current, str) or not isinstance(new, str):
-        return jsonify(error="Mevcut şifre ve yeni şifre gerekli."), 400
-    rule_error = password_rule_error(new)
-    if rule_error:
-        return jsonify(error=rule_error), 400
-    if new == current:
-        return jsonify(error="Yeni şifre mevcut şifreden farklı olmalıdır."), 400
-    owner = (session["user_id"], session["business_id"])
-    with db() as connection:
-        user = connection.execute(
-            "SELECT password_hash FROM users WHERE id = ? AND business_id = ?", owner
-        ).fetchone()
-    # Yavaş PBKDF2 hesapları bağlantı kapalıyken yapılır; yazma kilidi tutulmaz.
-    if not user or not check_password(user["password_hash"], current):
-        return jsonify(error="Mevcut şifre hatalı."), 403
-    new_hash, session_key = hash_password(new), secrets.token_hex(16)
-    with db() as connection:
-        # Eski hash koşulu: bu arada şifre değiştiyse doğrulanan şifre artık geçerli değildir.
-        changed = connection.execute(
-            "UPDATE users SET password_hash = ?, session_key = ? "
-            "WHERE id = ? AND business_id = ? AND password_hash = ?",
-            (new_hash, session_key, *owner, user["password_hash"]),
-        ).rowcount
-    if not changed:
-        return jsonify(error="Mevcut şifre hatalı."), 403
-    session["session_key"] = session_key
-    return jsonify(message="Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.")
-
-
-@app.post("/api/auth/recovery-code")
-@login_required
-@rate_limit_auth
-def create_recovery_code():
-    """Create the user's recovery code, replacing the previous one."""
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify(error="İstek gövdesi geçersiz."), 400
-    current = data.get("current_password")
-    if not isinstance(current, str):
-        return jsonify(error="Mevcut şifre gerekli."), 400
-    owner = (session["user_id"], session["business_id"])
-    with db() as connection:
-        user = connection.execute(
-            "SELECT password_hash, recovery_code_hash FROM users WHERE id = ? AND business_id = ?", owner
-        ).fetchone()
-    if not user or not check_password(user["password_hash"], current):
-        return jsonify(error="Mevcut şifre hatalı."), 403
-    code = new_recovery_code()
-    code_hash = hash_password(normalize_recovery_code(code))
-    with db() as connection:
-        # Eski değer koşulları: araya giren başka bir istek varsa geçersiz bir kod döndürülmez.
-        changed = connection.execute(
-            "UPDATE users SET recovery_code_hash = ? "
-            "WHERE id = ? AND business_id = ? AND password_hash = ? AND recovery_code_hash IS ?",
-            (code_hash, *owner, user["password_hash"], user["recovery_code_hash"]),
-        ).rowcount
-        password_is_current = changed or connection.execute(
-            "SELECT 1 FROM users WHERE id = ? AND business_id = ? AND password_hash = ?",
-            (*owner, user["password_hash"]),
-        ).fetchone()
-    if not password_is_current:
-        return jsonify(error="Mevcut şifre hatalı."), 403
-    if not changed:
-        return jsonify(error="Kurtarma kodu aynı anda başka bir istekle yenilendi. Lütfen tekrar deneyin."), 409
-    message = ("Yeni kurtarma kodunuz oluşturuldu. Eski kod artık geçersiz."
-               if user["recovery_code_hash"] else "Kurtarma kodunuz oluşturuldu.")
-    return recovery_code_response(recovery_code=code, message=message)
-
-
-@app.post("/api/auth/recover")
-@rate_limit_auth
-def recover_account():
-    """Set a new password with the one-time recovery code, without a session.
-
-    An unknown user, a user without a code and a wrong code must be
-    indistinguishable, in the answer and in the hashing work done.
-    """
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify(error="İstek gövdesi geçersiz."), 400
-    username, code, new = (data.get(field) for field in ("username", "recovery_code", "new_password"))
-    if not all(isinstance(value, str) for value in (username, code, new)):
-        return jsonify(error="Kullanıcı adı, kurtarma kodu ve yeni şifre gerekli."), 400
-    rule_error = password_rule_error(new)
-    if rule_error:
-        return jsonify(error=rule_error), 400
-    wrong = jsonify(error="Kullanıcı adı veya kurtarma kodu hatalı."), 403
-    with db() as connection:
-        user = connection.execute(
-            "SELECT id, username, business_id, password_hash, recovery_code_hash FROM users WHERE username = ?",
-            (username.strip().encode(errors="replace").decode(),),  # SQLite'ın kabul etmediği karakterler
-        ).fetchone()
-    stored_hash = user["recovery_code_hash"] if user else None
-    if not check_password(stored_hash or DUMMY_HASH, normalize_recovery_code(code)) or not stored_hash:
-        return wrong
-    if app.config["HTTPS_MODE"] and check_password(user["password_hash"], DEMO_PASSWORD):
-        return jsonify(error=DEMO_BLOCKED_MESSAGE), 403
-    next_code, session_key = new_recovery_code(), secrets.token_hex(16)
-    new_hash, next_code_hash = hash_password(new), hash_password(normalize_recovery_code(next_code))
-    with db() as connection:
-        # Eski özet koşulu: aynı kod aynı anda ikinci kez kullanılamaz.
-        changed = connection.execute(
-            "UPDATE users SET password_hash = ?, recovery_code_hash = ?, session_key = ? "
-            "WHERE id = ? AND business_id = ? AND recovery_code_hash = ?",
-            (new_hash, next_code_hash, session_key, user["id"], user["business_id"], stored_hash),
-        ).rowcount
-    if not changed:
-        return wrong
-    start_session({"user_id": user["id"], "username": user["username"],
-                   "business_id": user["business_id"], "session_key": session_key})
-    return recovery_code_response(
-        username=user["username"], recovery_code=next_code,
-        message="Şifreniz yenilendi. Yeni kurtarma kodunuzu saklayın.")
-
-
-@app.post("/api/auth/logout")
-def logout():
-    session.clear()
-    return jsonify(ok=True)
-
-
-@app.get("/api/auth/me")
-@login_required
-def current_user():
-    """Signed-in user, their own business name (shown in the sidebar) and whether they have a recovery code."""
-    with db() as connection:
-        row = connection.execute(
-            "SELECT b.name, u.recovery_code_hash IS NOT NULL AS has_recovery_code "
-            "FROM businesses b JOIN users u ON u.business_id = b.id WHERE b.id = ? AND u.id = ?",
-            (session["business_id"], session["user_id"]),
-        ).fetchone()
-    return jsonify(
-        username=session.get("username", ""),
-        business_name=row["name"] if row else "İşletmem",
-        has_recovery_code=bool(row and row["has_recovery_code"]),
-    )
-
-
-@app.get("/styles.css")
-def styles():
-    return send_from_directory(ROOT, "styles.css")
-
-
-@app.get("/app.js")
-def script():
-    return send_from_directory(ROOT, "app.js")
-
-
-@app.get("/login.js")
-def login_script():
-    return send_from_directory(ROOT, "login.js")
-
-
-@app.get("/favicon.svg")
-@app.get("/favicon.ico")
-def favicon():
-    # Tarayıcılar /favicon.ico adresini kendiliğinden de ister; ikisi de aynı SVG simgeyi döner.
-    return send_from_directory(ROOT, "favicon.svg", mimetype="image/svg+xml", max_age=86400)
-
-
-@app.get("/vendor/chart.umd.js")
-def chart_library():
-    # Chart.js yerel olarak sunulur; sunum sırasında internet bağlantısı gerekmez.
-    return send_from_directory(ROOT / "vendor", "chart.umd.js", max_age=86400)
-
-
-@app.get("/back.jpg")
-def login_background():
-    # Dosya uzantısı .jpg olsa da içeriği AVIF olduğu için MIME türü açıkça verilir.
-    return send_from_directory(ROOT, "back.jpg", mimetype="image/avif", max_age=86400)
 
 
 def is_invoice_payment_transaction(connection, transaction_id, business_id):
