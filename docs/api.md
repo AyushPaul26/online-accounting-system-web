@@ -176,7 +176,7 @@ Bir fatura tahsilatından oluşan gelir kaydı için `409 Conflict` döner: bu k
 Fatura tahsilatından oluşan gelir kayıtları için `409 Conflict` döner; tahsilatı geri almak için `DELETE /api/invoices/<id>/payments/<payment_id>` kullanın.
 
 ### `POST /api/transactions/import`
-Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları veritabanına tek seferde aktarır. Arayüz bunu, işletmenin hiç işlemi yokken ve tarayıcıda eski kayıt varsa otomatik olarak çağırır; başarılı olursa yerel kayıtları siler.
+Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları veritabanına tek seferde aktarır. Arayüz bunu, işletmenin hiç işlemi yokken ve tarayıcıda eski kayıt varsa, kayıt sayısını gösterip kullanıcının onayını aldıktan sonra çağırır; başarılı olursa yerel kayıtları siler. Onay verilmezse kayıtlar tarayıcıda kalır.
 - **İstek Gövdesi:** `POST /api/transactions` ile aynı şemada nesnelerden oluşan bir JSON dizisi:
   ```json
   [

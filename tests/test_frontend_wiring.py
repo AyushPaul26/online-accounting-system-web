@@ -83,5 +83,17 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertLess(source.index('$("invoice-dialog").close()'), source.index("openCustomerDialog()"))
 
 
+    def test_legacy_records_are_imported_only_after_confirmation(self):
+        source = APP_JS[APP_JS.index("async function offerLegacyImport()"):]
+        source = source[:source.index("\n}")]
+        asked = source.index("if (!confirm(")
+        self.assertIn("${legacy.length} kayıt", source[asked:])
+        self.assertLess(asked, source.index("/api/transactions/import"))
+        self.assertLess(asked, source.index("localStorage.removeItem(storageKey)"))
+        self.assertIn("sessionStorage.setItem(importDeclinedKey", source)
+        self.assertEqual(APP_JS.count("/api/transactions/import"), 1)
+        self.assertEqual(APP_JS.count("localStorage.removeItem(storageKey)"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

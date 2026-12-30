@@ -1,6 +1,7 @@
 "use strict";
 const categories = { income: ["Hizmet geliri", "Ürün satışı", "Diğer gelirler"], expense: ["Kira", "Faturalar", "Ulaşım", "Ekipman", "Personel", "Diğer giderler"] };
 const storageKey = "hesap.transactions.v1";
+const importDeclinedKey = "hesap.import-declined";
 const monthNames=["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
 const $ = (id) => document.getElementById(id);
 const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY" }).format(cents / 100);
@@ -63,17 +64,24 @@ async function loadProfile() {
   $("business-name").textContent=name; $("business-avatar").textContent=(Array.from(name)[0]||"İ").toLocaleUpperCase("tr-TR");
  } catch (error) { $("business-name").textContent="İşletmem"; $("business-avatar").textContent="İ"; }
 }
+function legacyRecords() {
+ try { const saved=JSON.parse(localStorage.getItem(storageKey)); return Array.isArray(saved)?saved:[]; } catch (error) { return []; }
+}
+async function offerLegacyImport() {
+ const legacy=legacyRecords(); if (!legacy.length) return;
+ try {
+  // Kayıtların kime ait olduğu bilinmez: onay yoksa aktarılmaz, silinmez ve bu hesaba aynı oturumda yeniden sorulmaz.
+  const me=await api("/api/auth/me"); if (sessionStorage.getItem(importDeclinedKey)===me.username) return;
+  if (!confirm(`Bu tarayıcıda eski sürümden kalan ${legacy.length} kayıt bulundu.\nKayıtlar “${me.business_name}” hesabına aktarılsın mı?\nVazgeçerseniz kayıtlar tarayıcıda kalır.`)) { sessionStorage.setItem(importDeclinedKey,me.username); return; }
+  await api("/api/transactions/import",{method:"POST",body:JSON.stringify(legacy)});
+  localStorage.removeItem(storageKey); records=await api("/api/transactions"); notify(`${legacy.length} eski kayıt hesabınıza aktarıldı.`);
+  if(currentRoute==="dashboard")loadDashboard();
+ } catch (error) { notify(`Eski kayıtlar aktarılamadı: ${error.message}`); }
+}
 async function loadRecords() {
  try {
   records=await api("/api/transactions");
-  const saved=localStorage.getItem(storageKey);
-  if (records.length===0 && saved) {
-   const legacy=JSON.parse(saved);
-   if (Array.isArray(legacy) && legacy.length) {
-    await api("/api/transactions/import",{method:"POST",body:JSON.stringify(legacy)});
-    records=await api("/api/transactions"); localStorage.removeItem(storageKey); notify("Önceki kayıtlar veritabanına aktarıldı.");
-   }
-  }
+  if (records.length===0) await offerLegacyImport();
   render();
  } catch(error) { $("empty").hidden=false; $("empty").querySelector("h3").textContent="Sunucuya bağlanılamadı"; $("empty").querySelector("p").textContent="Uygulamayı README’deki komutla başlatıp sayfayı yenileyin."; notify(error.message); }
 }
