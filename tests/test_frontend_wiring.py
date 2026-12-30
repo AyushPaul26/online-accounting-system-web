@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP_JS = (ROOT / "app.js").read_text(encoding="utf-8")
 INDEX_HTML = (ROOT / "index.html").read_text(encoding="utf-8")
+STYLES_CSS = (ROOT / "styles.css").read_text(encoding="utf-8")
 
 
 class FrontendWiringTests(unittest.TestCase):
@@ -131,6 +132,12 @@ class FrontendWiringTests(unittest.TestCase):
         content = INDEX_HTML[INDEX_HTML.index('id="dashboard-content"'):INDEX_HTML.index('id="view-transactions"')]
         for element_id in ("dashboard-income", "monthly-chart", "monthly-chart-data", "net-chart-data", "dashboard-recent-rows"):
             self.assertIn(f'id="{element_id}"', content)
+
+
+    def test_overdue_label_is_separate_from_the_due_date(self):
+        self.assertIn('due.append(dueLabel," ",late);', APP_JS)
+        self.assertIn('invoice.is_overdue?", gecikmiş":""', APP_JS)
+        self.assertRegex(STYLES_CSS, r"\.overdue-date-cell small \{\s*display: block;")
 
 
 if __name__ == "__main__":

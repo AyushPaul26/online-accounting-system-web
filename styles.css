@@ -2025,8 +2025,14 @@ dialog {
   color: #bd4e47 !important;
 }
 .overdue-date-cell small {
+  display: block;
+  margin-top: 4px;
   color: #bd4e47 !important;
   font-weight: 650;
+}
+:root[data-theme="dark"] .overdue-date-cell,
+:root[data-theme="dark"] .overdue-date-cell small {
+  color: #f19c94 !important;
 }
 .widget-empty {
   padding: 28px 16px;
