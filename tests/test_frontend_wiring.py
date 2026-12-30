@@ -68,5 +68,13 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertIn('statusFilter==="overdue"?invoice.is_overdue:invoice.status===statusFilter', APP_JS)
 
 
+    def test_new_dashboard_request_aborts_the_previous_one(self):
+        source = APP_JS[APP_JS.index("async function loadDashboard()"):]
+        source = source[:source.index("\n}")]
+        self.assertIn("dashboardRequest?.abort();dashboardRequest=request;", source)
+        self.assertIn("{signal:request.signal}", source)
+        self.assertIn("if(request.signal.aborted)return;", source)
+
+
 if __name__ == "__main__":
     unittest.main()

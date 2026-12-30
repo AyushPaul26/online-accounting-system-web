@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY" }).format(cents / 100);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
-let records = [], customers = [], invoices = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, currentRoute = null;
+let records = [], customers = [], invoices = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, currentRoute = null, dashboardRequest = null;
 const themeButton = $("theme-toggle");
 $("logout-button").addEventListener("click", async () => {
  const button = $("logout-button"); button.disabled = true;
@@ -440,9 +440,11 @@ function renderDashboardTables(lists){
  $("dashboard-pending-empty").hidden=lists.pending_invoices.length>0;
 }
 async function loadDashboard(){
- const year=$("dashboard-year").value,month=$("dashboard-month").value,feedback=$("dashboard-error");feedback.hidden=false;feedback.className="dashboard-feedback is-loading";feedback.textContent="Özet yükleniyor…";
+ const year=$("dashboard-year").value,month=$("dashboard-month").value,feedback=$("dashboard-error"),request=new AbortController();
+ dashboardRequest?.abort();dashboardRequest=request;
+ feedback.hidden=false;feedback.className="dashboard-feedback is-loading";feedback.textContent="Özet yükleniyor…";
  try{
-  const data=await api(`/api/dashboard/summary?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`),cards=data.cards,period=data.period,series=data.charts.monthly_series;
+  const data=await api(`/api/dashboard/summary?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`,{signal:request.signal}),cards=data.cards,period=data.period,series=data.charts.monthly_series;
   $("dashboard-income").textContent=currency(cards.income_cents);$("dashboard-expense").textContent=currency(cards.expense_cents);$("dashboard-net").textContent=currency(cards.net_cents);$("dashboard-pending").textContent=currency(cards.pending_receivables_cents);
   $("dashboard-net").classList.toggle("negative-total",cards.net_cents<0);$("dashboard-net-caption").textContent=cards.net_cents<0?"Negatif dönem farkı · zarar":cards.net_cents>0?"Pozitif dönem farkı · kâr":"Gelir ve gider dengede";
   $("dashboard-pending-caption").textContent=cards.overdue_receivables_cents>0?`${currency(cards.overdue_receivables_cents)} vadesi geçmiş`:"Ay filtresinden bağımsız tüm açık faturalar";
@@ -450,7 +452,7 @@ async function loadDashboard(){
   $("dashboard-recent-caption").textContent=`${period.month_name} ${period.year} içindeki son beş kayıt`;
   lastDashboard={series,breakdown:data.charts.categories_breakdown,totalCents:cards.expense_cents};drawDashboardCharts();renderDashboardTables(data.lists);
   feedback.hidden=true;
- }catch(error){feedback.className="dashboard-feedback is-error";feedback.textContent=`Gösterge paneli yüklenemedi: ${error.message}`;}
+ }catch(error){if(request.signal.aborted)return;feedback.className="dashboard-feedback is-error";feedback.textContent=`Gösterge paneli yüklenemedi: ${error.message}`;}
 }
 
 async function downloadDashboardPdf(){
