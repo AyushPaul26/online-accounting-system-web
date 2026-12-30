@@ -1,6 +1,6 @@
 """Today's date in Turkey and the Turkish month names."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -24,3 +24,13 @@ APP_TIMEZONE = load_app_timezone()
 def today_local():
     """Today's date in Turkey, whatever time zone the server runs in."""
     return datetime.now(APP_TIMEZONE).date()
+
+
+def validate_month(text):
+    """Return ``text`` when it is a real month as YYYY-MM; raise ValueError otherwise."""
+    try:
+        if date.fromisoformat(f"{text}-01").isoformat() == f"{text}-01":
+            return text
+    except ValueError:
+        pass
+    raise ValueError("Ay YYYY-AA biçiminde olmalıdır.")

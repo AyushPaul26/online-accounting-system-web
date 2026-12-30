@@ -14,6 +14,7 @@ from hesap.invoices import INVOICE_ORDER, INVOICE_SELECT, as_invoice_summary, in
 from hesap.pdf import HAVE_REPORTLAB, generate_invoice_pdf, generate_summary_pdf
 from hesap.security import login_required
 from hesap.summary import load_summary
+from hesap.transactions import TRANSACTION_COLUMNS, TRANSACTION_ORDER, TRANSACTION_TABLES, transaction_filter
 
 
 bp = Blueprint("reports", __name__)
@@ -38,28 +39,13 @@ def attachment_header(filename):
 @bp.get("/api/reports/transactions/export")
 @login_required
 def export_transactions_csv():
-    kind = request.args.get("type", "").strip()
-    month = request.args.get("month", "").strip()
-    business_id = session["business_id"]
-
-    sql = """
-        SELECT t.transaction_date, t.type, c.name AS category, t.description, t.amount_cents
-        FROM transactions t
-        JOIN categories c ON c.id = t.category_id
-        WHERE t.business_id = ?
-    """
-    params = [business_id]
-    if kind in ("income", "expense"):
-        sql += " AND t.type = ?"
-        params.append(kind)
-    if month:
-        sql += " AND t.transaction_date LIKE ?"
-        params.append(f"{month}%")
-
-    sql += " ORDER BY t.transaction_date DESC, t.id DESC"
-
+    try:
+        where, params = transaction_filter(request.args, session["business_id"])
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     with db() as connection:
-        rows = connection.execute(sql, params).fetchall()
+        rows = connection.execute(
+            f"SELECT {TRANSACTION_COLUMNS} {TRANSACTION_TABLES} {where} {TRANSACTION_ORDER}", params).fetchall()
 
     output = io.StringIO()
     writer = csv.writer(output, delimiter=";")

@@ -153,6 +153,7 @@ online-accounting-system-web/
 │   ├── errors.py            # JSON hata yanıtları
 │   ├── invoices.py          # Fatura ve tahsilat uçları, KDV ve toplam hesabı
 │   ├── pages.py             # HTML sayfaları ve statik dosyalar (her dosyanın kendi yolu vardır)
+│   ├── pagination.py        # Listelerin ortak sayfalaması (`limit`, `page`)
 │   ├── pdf.py               # Fatura ve özet PDF çizimi
 │   ├── reports.py           # CSV ve PDF indirme uçları
 │   ├── security.py          # Oturum, giriş sınırı ve güvenlik başlıkları
@@ -192,16 +193,17 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `POST` | `/api/auth/recovery-code` | Mevcut şifreyle yeni kurtarma kodu oluşturur |
 | `POST` | `/api/auth/recover` | Kurtarma koduyla yeni şifre belirler ve oturum açar |
 | `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı, işletme adını ve kurtarma kodu olup olmadığını döner |
-| `GET` | `/api/transactions` | Oturum açmış işletmenin işlemlerini listeler |
+| `GET` | `/api/transactions` | İşlemleri listeler; arama (`?q=`), tür (`type`) ve aya (`month`) göre filtreler, sayfalanabilir (`limit`, `page`) |
 | `POST` | `/api/transactions` | Gelir veya gider kaydı ekler |
 | `PUT` | `/api/transactions/<id>` | İşlem kaydını günceller |
 | `DELETE` | `/api/transactions/<id>` | İşlem kaydını siler |
 | `POST` | `/api/transactions/import` | Tarayıcıdaki eski (`localStorage`) kayıtları, işletmenin hiç işlemi yoksa tek seferde içe aktarır |
-| `GET` | `/api/customers` | Müşterileri listeler ve filtreler (`?q=`) |
+| `GET` | `/api/customers` | Müşterileri listeler ve filtreler (`?q=`), sayfalanabilir (`limit`, `page`) |
+| `GET` | `/api/customers/options` | Seçim kutuları için bütün müşterileri yalnızca `id` ve `name` ile döner |
 | `POST` | `/api/customers` | Yeni müşteri ekler |
 | `PUT` | `/api/customers/<id>` | Müşteri bilgilerini günceller |
 | `DELETE` | `/api/customers/<id>` | Müşteri kaydını siler |
-| `GET` | `/api/invoices` | Faturaları listeler; arama (`?q=`), müşteri, durum (`overdue` dahil), ay ve vade aralığına (`due_from`, `due_to`) göre filtreler |
+| `GET` | `/api/invoices` | Faturaları listeler; arama (`?q=`), müşteri, durum (`overdue` dahil), ay ve vade aralığına (`due_from`, `due_to`) göre filtreler, sayfalanabilir (`limit`, `page`) |
 | `GET` | `/api/invoices/<id>` | Fatura detayını, kalemlerini ve tahsilatlarını döner |
 | `POST` | `/api/invoices` | Fatura ve satır kalemlerini oluşturur (`vat_rate`: 0, 1, 10 veya 20) |
 | `PUT` | `/api/invoices/<id>` | Fatura ve kalemlerini günceller |
@@ -210,7 +212,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `POST` | `/api/invoices/<id>/payments` | Faturaya tahsilat ekler ve otomatik gelir kaydı oluşturur |
 | `DELETE` | `/api/invoices/<id>/payments/<payment_id>` | Tahsilatı, oluşturduğu gelir kaydını ve fatura durumunu geri alır |
 | `GET` | `/api/dashboard/summary` | Chart.js grafikleri ve özet kartları için analitik veri döner |
-| `GET` | `/api/reports/transactions/export` | İşlemleri Excel uyumlu CSV olarak indirir |
+| `GET` | `/api/reports/transactions/export` | İşlemleri, listeyle aynı filtreleri uygulayarak Excel uyumlu CSV olarak indirir |
 | `GET` | `/api/reports/invoices/export` | Faturaları, listeyle aynı filtreleri uygulayarak Excel uyumlu CSV olarak indirir |
 | `GET` | `/api/reports/invoices/<id>/pdf` | Faturayı A4 PDF belgesi olarak indirir |
 | `GET` | `/api/reports/summary/pdf` | Dönemsel mali özet raporunu PDF olarak indirir |

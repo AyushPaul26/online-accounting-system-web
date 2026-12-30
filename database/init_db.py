@@ -54,8 +54,16 @@ def _add_recovery_codes(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE users ADD COLUMN recovery_code_hash TEXT")
 
 
+def _add_invoice_item_index(connection: sqlite3.Connection) -> None:
+    """Without this index every invoice total scans the lines of all invoices."""
+    if connection.execute("PRAGMA table_info(invoice_items)").fetchone():
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items (invoice_id)")
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
+
+    v5: index on ``invoice_items.invoice_id``; no record changes.
 
     v4: ``users.recovery_code_hash`` (NULL until the user creates a code).
 
@@ -67,6 +75,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
     """
     _add_session_keys(connection)
     _add_recovery_codes(connection)
+    _add_invoice_item_index(connection)
     columns = {row[1] for row in connection.execute("PRAGMA table_info(invoices)")}
     if not columns or "vat_rate" in columns:
         return

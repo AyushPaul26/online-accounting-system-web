@@ -4,7 +4,9 @@ from datetime import date
 
 from flask import Blueprint, jsonify, request, session
 
-from hesap.db import db, lock_for_write
+from hesap.dates import validate_month
+from hesap.db import db, lock_for_write, search_pattern
+from hesap.pagination import load_list, requested_page
 from hesap.security import login_required
 
 
@@ -14,6 +16,46 @@ LOCKED_TRANSACTION_MESSAGE = (
     "Bu gelir kaydı bir fatura tahsilatından oluşturuldu. "
     "Değiştirmek veya silmek için ilgili faturanın tahsilat geçmişini kullanın."
 )
+
+# as_record bu sütunları bekler; liste ve CSV aynı tabloları, filtreyi ve sırayı kullanır.
+TRANSACTION_COLUMNS = """t.id, t.type, t.amount_cents, t.transaction_date,
+           t.description, c.name AS category, ip.invoice_id AS invoice_id"""
+TRANSACTION_TABLES = """
+    FROM transactions t JOIN categories c ON c.id = t.category_id
+    LEFT JOIN invoice_payments ip ON ip.transaction_id = t.id
+"""
+TRANSACTION_ORDER = "ORDER BY t.transaction_date DESC, t.id DESC"
+
+
+def transaction_filter(args, business_id):
+    """Return (WHERE clause, parameters) for the filters in the query string.
+
+    Shared by the transaction list and its CSV export, so both hold the same records.
+    Needs ``TRANSACTION_TABLES``. Raises ValueError for an invalid filter.
+    """
+    def value_of(name):
+        return args.get(name, "").strip()
+
+    conditions, params = ["t.business_id = ?"], [business_id]
+
+    kind = value_of("type")
+    if kind:
+        if kind not in ("income", "expense"):
+            raise ValueError("Geçersiz işlem türü filtresi.")
+        conditions.append("t.type = ?")
+        params.append(kind)
+
+    month = value_of("month")
+    if month:
+        conditions.append("t.transaction_date LIKE ?")
+        params.append(f"{validate_month(month)}%")
+
+    query = value_of("q")
+    if query:
+        conditions.append(r"(search_key(t.description) LIKE ? ESCAPE '\' OR search_key(c.name) LIKE ? ESCAPE '\')")
+        params.extend([search_pattern(query)] * 2)
+
+    return "WHERE " + " AND ".join(conditions), params
 
 
 def as_record(row):
@@ -72,15 +114,14 @@ def is_invoice_payment_transaction(connection, transaction_id, business_id):
 @bp.get("/api/transactions")
 @login_required
 def list_transactions():
+    try:
+        where, params = transaction_filter(request.args, session["business_id"])
+        paging = requested_page(request.args)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     with db() as connection:
-        rows = connection.execute("""
-            SELECT t.id, t.type, t.amount_cents, t.transaction_date,
-                   t.description, c.name AS category, ip.invoice_id AS invoice_id
-            FROM transactions t JOIN categories c ON c.id=t.category_id
-            LEFT JOIN invoice_payments ip ON ip.transaction_id = t.id
-            WHERE t.business_id=? ORDER BY t.transaction_date DESC, t.id DESC
-        """, (session["business_id"],)).fetchall()
-    return jsonify([as_record(row) for row in rows])
+        return jsonify(load_list(connection, TRANSACTION_COLUMNS, f"{TRANSACTION_TABLES} {where}",
+                                 TRANSACTION_ORDER, params, as_record, paging))
 
 
 @bp.post("/api/transactions")

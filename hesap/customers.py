@@ -5,10 +5,13 @@ import re
 from flask import Blueprint, jsonify, request, session
 
 from hesap.db import db, search_pattern
+from hesap.pagination import load_list, requested_page
 from hesap.security import login_required
 
 
 bp = Blueprint("customers", __name__)
+
+CUSTOMER_ORDER = "ORDER BY name COLLATE NOCASE ASC, id ASC"
 
 
 def as_customer(row):
@@ -57,26 +60,30 @@ def validate_customer(payload):
 @bp.get("/api/customers")
 @login_required
 def list_customers():
+    try:
+        paging = requested_page(request.args)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    source, params = "FROM customers WHERE business_id=?", [session["business_id"]]
     query = request.args.get("q", "").strip()
-    business_id = session["business_id"]
+    if query:
+        source += r""" AND (search_key(name) LIKE ? ESCAPE '\'
+            OR search_key(email) LIKE ? ESCAPE '\' OR search_key(phone) LIKE ? ESCAPE '\')"""
+        params.extend([search_pattern(query)] * 3)
     with db() as connection:
-        if query:
-            like_query = search_pattern(query)
-            rows = connection.execute(r"""
-                SELECT id, name, email, phone, created_at
-                FROM customers
-                WHERE business_id=? AND (search_key(name) LIKE ? ESCAPE '\'
-                    OR search_key(email) LIKE ? ESCAPE '\' OR search_key(phone) LIKE ? ESCAPE '\')
-                ORDER BY name COLLATE NOCASE ASC
-            """, (business_id, like_query, like_query, like_query)).fetchall()
-        else:
-            rows = connection.execute("""
-                SELECT id, name, email, phone, created_at
-                FROM customers
-                WHERE business_id=?
-                ORDER BY name COLLATE NOCASE ASC
-            """, (business_id,)).fetchall()
-    return jsonify([as_customer(row) for row in rows])
+        return jsonify(load_list(connection, "id, name, email, phone, created_at", source,
+                                 CUSTOMER_ORDER, params, as_customer, paging))
+
+
+@bp.get("/api/customers/options")
+@login_required
+def list_customer_options():
+    """Every customer as id and name, for the select boxes; never paged."""
+    with db() as connection:
+        rows = connection.execute(
+            f"SELECT id, name FROM customers WHERE business_id=? {CUSTOMER_ORDER}", (session["business_id"],)
+        ).fetchall()
+    return jsonify([{"id": row["id"], "name": row["name"]} for row in rows])
 
 
 @bp.get("/api/customers/<int:customer_id>")
