@@ -446,7 +446,7 @@ function drawCategoryChart(breakdown,totalCents,theme){
  if(!breakdown.length||totalCents<=0){dropChart("category");wrap.hidden=true;empty.hidden=false;return;}
  wrap.hidden=false;empty.hidden=true;
  const colors=breakdown.map((item,index)=>theme.slices[index%theme.slices.length]);
- const centerText={id:"donutCenter",afterDraw(chart){const {ctx,chartArea}=chart,x=(chartArea.left+chartArea.right)/2,y=(chartArea.top+chartArea.bottom)/2;ctx.save();ctx.textAlign="center";ctx.fillStyle=theme.text;ctx.font=`700 16px ${theme.font}`;ctx.fillText(currency(totalCents),x,y-1);ctx.fillStyle=theme.textSoft;ctx.font=`10px ${theme.font}`;ctx.fillText("Toplam gider",x,y+17);ctx.restore();}};
+ const centerText={id:"donutCenter",afterDraw(chart){const {ctx,chartArea}=chart,x=(chartArea.left+chartArea.right)/2,y=(chartArea.top+chartArea.bottom)/2;ctx.save();ctx.textAlign="center";ctx.fillStyle=theme.text;const total=currency(totalCents),room=(chartArea.right-chartArea.left)*.72-14;ctx.font=`700 16px ${theme.font}`;const size=Math.min(16,16*room/ctx.measureText(total).width);ctx.font=`700 ${size}px ${theme.font}`;ctx.fillText(total,x,y-1);ctx.fillStyle=theme.textSoft;ctx.font=`10px ${theme.font}`;ctx.fillText("Toplam gider",x,y+17);ctx.restore();}};
  mountChart("category","category-chart",{type:"doughnut",
   data:{labels:breakdown.map(item=>item.category),datasets:[{data:breakdown.map(item=>item.cents),backgroundColor:colors,borderWidth:0,hoverOffset:4}]},
   options:{responsive:true,maintainAspectRatio:false,cutout:"72%",animation:{duration:350},

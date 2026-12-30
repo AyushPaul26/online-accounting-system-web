@@ -140,5 +140,11 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertRegex(STYLES_CSS, r"\.overdue-date-cell small \{\s*display: block;")
 
 
+    def test_chart_grid_has_no_half_empty_row(self):
+        grid = INDEX_HTML[INDEX_HTML.index('class="dashboard-chart-grid"'):INDEX_HTML.index('class="dashboard-widget-grid"')]
+        panels = re.findall(r'<article class="(chart-panel[^"]*)"', grid)
+        self.assertEqual(panels, ["chart-panel chart-panel-wide", "chart-panel", "chart-panel"])
+
+
 if __name__ == "__main__":
     unittest.main()
