@@ -357,7 +357,7 @@ function openInvoicePayment(invoice){
  activePaymentInvoice=invoice; $("invoice-payment-form").reset(); $("invoice-payment-title").textContent=`Tahsilat ekle · ${invoice.invoice_number}`;
  $("invoice-payment-balance").textContent=`Kalan bakiye: ${currency(invoice.remaining_cents)}`;
  const amount=$("invoice-payment-amount"); amount.min="0.01"; amount.max=(invoice.remaining_cents/100).toFixed(2); amount.value=(invoice.remaining_cents/100).toFixed(2);
- const paymentDate=$("invoice-payment-date"); paymentDate.value=today(); paymentDate.max=today(); $("invoice-payment-error").textContent=""; $("invoice-payment-dialog").showModal(); amount.focus();
+ const paymentDate=$("invoice-payment-date"); paymentDate.value=today(); paymentDate.min=invoice.issue_date; paymentDate.max=today(); $("invoice-payment-error").textContent=""; $("invoice-payment-dialog").showModal(); amount.focus();
 }
 
 for(const id of ["invoice-add-button","invoice-empty-add"])$(id).addEventListener("click",()=>openInvoiceDialog());
@@ -381,6 +381,7 @@ $("invoice-payment-form").addEventListener("submit",async event=>{
  const amountCents=Math.round(Number(amountText)*100);
  if(!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>activePaymentInvoice.remaining_cents){$("invoice-payment-error").textContent=`Tahsilat tutarı kalan bakiyeyi (${currency(activePaymentInvoice.remaining_cents)}) aşamaz.`;return;}
  if(!validDate(paymentDate)||paymentDate>today()){$("invoice-payment-error").textContent="Geçerli bir tahsilat tarihi girin; ileri tarih seçilemez.";return;}
+ if(paymentDate<activePaymentInvoice.issue_date){$("invoice-payment-error").textContent="Tahsilat tarihi fatura tarihinden önce olamaz.";return;}
  const button=$("invoice-payment-save");button.disabled=true;button.textContent="Kaydediliyor…";
  try{const result=await api(`/api/invoices/${activePaymentInvoice.id}/payments`,{method:"POST",body:JSON.stringify({amount_cents:amountCents,payment_date:paymentDate})});const invoiceId=activePaymentInvoice.id;$("invoice-payment-dialog").close();notify(result.message||"Tahsilat kaydedildi.");await loadInvoices();if(currentRoute==="dashboard")loadDashboard();if(currentRoute==="transactions")refreshRecords();openInvoiceDetail(invoiceId);}
  catch(error){$("invoice-payment-error").textContent=error.message;}

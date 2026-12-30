@@ -162,6 +162,10 @@ class FrontendWiringTests(unittest.TestCase):
                 self.assertIn(f'"{role}"', helper)
         self.assertIn(".card-table td::before", STYLES_CSS)
 
+    def test_payment_date_is_limited_like_the_api(self):
+        self.assertIn("paymentDate.min=invoice.issue_date; paymentDate.max=today();", APP_JS)
+        self.assertIn("if(paymentDate<activePaymentInvoice.issue_date)", APP_JS)
+
 
 if __name__ == "__main__":
     unittest.main()
