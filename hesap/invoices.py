@@ -11,6 +11,7 @@ from hesap.security import login_required
 
 
 bp = Blueprint("invoices", __name__)
+
 ALLOWED_VAT_RATES = (0, 1, 10, 20)
 MAX_INVOICE_SUBTOTAL_CENTS = 9_999_999_999_999
 

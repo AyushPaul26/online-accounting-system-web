@@ -1,0 +1,433 @@
+"""PDF drawing for invoices and the monthly summary (ReportLab)."""
+
+import io
+import threading
+
+from hesap.config import FONT_DIR
+from hesap.dates import today_local
+
+try:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    from reportlab.lib import colors
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    HAVE_REPORTLAB = True
+except ImportError:
+    HAVE_REPORTLAB = False
+    canvas = None
+
+
+MONTH_NAMES_TR = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+]
+
+PDF_FONT = "DejaVuSans"
+PDF_FONT_BOLD = "DejaVuSans-Bold"
+_PDF_FONT_LOCK = threading.Lock()
+
+
+def load_pdf_fonts():
+    """Register the bundled fonts on first use, so a missing font only affects PDFs."""
+    with _PDF_FONT_LOCK:
+        for name in (PDF_FONT, PDF_FONT_BOLD):
+            if name not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(name, str(FONT_DIR / f"{name}.ttf")))
+
+
+def pdf_text(value):
+    """Single-line text: line breaks and repeated spaces become one space."""
+    return " ".join(str(value or "").split())
+
+
+def fit_text(value, font, size, max_width):
+    """Shorten text with an ellipsis when it is wider than its column."""
+    text = pdf_text(value)
+    if pdfmetrics.stringWidth(text, font, size) <= max_width:
+        return text
+    while text and pdfmetrics.stringWidth(text + "…", font, size) > max_width:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
+def wrap_text(value, font, size, max_width):
+    """Split text into lines that fit the column; words longer than a line are broken."""
+    lines, line = [], ""
+    for word in pdf_text(value).split(" "):
+        joined = f"{line} {word}" if line else word
+        if pdfmetrics.stringWidth(joined, font, size) <= max_width:
+            line = joined
+            continue
+        if line:
+            lines.append(line)
+        line = ""
+        for char in word:
+            if line and pdfmetrics.stringWidth(line + char, font, size) > max_width:
+                lines.append(line)
+                line = ""
+            line += char
+    lines.append(line)
+    return lines
+
+
+def fit_size(text, font, size, max_width, smallest):
+    """Largest font size (down to `smallest`) at which the text fits."""
+    while size > smallest and pdfmetrics.stringWidth(text, font, size) > max_width:
+        size -= 1
+    return size
+
+
+def draw_business_name(c, business_name, y, max_width):
+    """Draw the heading, using a smaller font for long names."""
+    name = pdf_text(business_name)
+    size = fit_size(name, PDF_FONT_BOLD, 18, max_width, 9)
+    c.setFont(PDF_FONT_BOLD, size)
+    c.drawString(50, y, fit_text(name, PDF_FONT_BOLD, size, max_width))
+
+
+def generate_invoice_pdf(business_name, invoice, items, payments):
+    if not HAVE_REPORTLAB:
+        raise RuntimeError("PDF oluşturucu kütüphane (reportlab) yüklü değil.")
+    buf = io.BytesIO()
+    load_pdf_fonts()
+    c = canvas.Canvas(buf, pagesize=A4, initialFontName=PDF_FONT)
+    width, height = A4
+    page = 1
+
+    def footer():
+        c.setFont(PDF_FONT, 8)
+        c.setFillColor(colors.HexColor("#777777"))
+        c.drawString(50, 40, "Hesap Ön Muhasebe Sistemi tarafından otomatik oluşturulmuştur.")
+        c.drawRightString(width - 50, 40, f"Sayfa {page}")
+
+    def new_page():
+        nonlocal page
+        footer()
+        c.showPage()
+        page += 1
+        c.setFont(PDF_FONT, 8)
+        c.setFillColor(colors.HexColor("#777777"))
+        heading = f"{business_name} - Fatura No: {invoice['invoice_number']}"
+        c.drawString(50, height - 40, fit_text(heading, PDF_FONT, 8, width - 100))
+        return height - 70
+
+    def table_header(y):
+        c.setFillColor(colors.HexColor("#f4f7f5"))
+        c.rect(50, y - 5, width - 100, 20, fill=True, stroke=False)
+        c.setFillColor(colors.HexColor("#1b3b2b"))
+        c.setFont(PDF_FONT_BOLD, 8)
+        c.drawString(60, y, "AÇIKLAMA")
+        c.drawRightString(355, y, "MİKTAR")
+        c.drawRightString(440, y, "BİRİM FİYAT")
+        c.drawRightString(width - 60, y, "TUTAR")
+        c.setFont(PDF_FONT, 8)
+        c.setFillColor(colors.black)
+        return y - 20
+
+    # Header / Title
+    draw_business_name(c, business_name, height - 60, width - 200)
+    c.setFont(PDF_FONT, 9)
+    c.drawString(50, height - 75, "Hesap — Ön Muhasebe ve Fatura Sistemi")
+
+    c.setFont(PDF_FONT_BOLD, 16)
+    c.drawRightString(width - 50, height - 60, "FATURA")
+    number = pdf_text(f"No: {invoice['invoice_number']}")
+    number_size = fit_size(number, PDF_FONT, 10, 300, 6)
+    c.setFont(PDF_FONT, number_size)
+    c.drawRightString(width - 50, height - 75, fit_text(number, PDF_FONT, number_size, 300))
+
+    # Line separator
+    c.setLineWidth(1)
+    c.setStrokeColor(colors.HexColor("#24745b"))
+    c.line(50, height - 85, width - 50, height - 85)
+
+    # Info Grid: Customer & Invoice Details
+    c.setFont(PDF_FONT_BOLD, 10)
+    c.drawString(50, height - 110, "MÜŞTERİ:")
+    c.setFont(PDF_FONT, 10)
+    y = height - 125
+    for value in (invoice["customer_name"], invoice.get("customer_email")):
+        for line in wrap_text(value, PDF_FONT, 10, 270) if value else ():
+            c.drawString(50, y, line)
+            y -= 15
+
+    c.setFont(PDF_FONT_BOLD, 10)
+    c.drawRightString(width - 160, height - 110, "Düzenleme Tarihi:")
+    c.drawRightString(width - 160, height - 125, "Vade Tarihi:")
+    c.drawRightString(width - 160, height - 140, "Durum:")
+
+    c.setFont(PDF_FONT, 10)
+    c.drawString(width - 150, height - 110, invoice["issue_date"])
+    c.drawString(width - 150, height - 125, invoice["due_date"])
+
+    status_tr = {
+        "unpaid": "ÖDENMEDİ",
+        "partially_paid": "KISMİ ÖDENDİ",
+        "paid": "ÖDENDİ",
+        "cancelled": "İPTAL EDİLDİ"
+    }.get(invoice["status"], invoice["status"].upper())
+    c.drawString(width - 150, height - 140, status_tr)
+
+    # Table: long descriptions wrap, the header repeats on every page
+    y = table_header(min(height - 180, y - 25))
+    for it in items:
+        lines = wrap_text(it["description"], PDF_FONT, 8, 255)
+        row_height = 7 + 11 * len(lines)
+        if y - row_height < 55:
+            y = table_header(new_page())
+        for index, line in enumerate(lines):
+            c.drawString(60, y - 11 * index, line)
+        c.drawRightString(355, y, str(it["quantity"]))
+        c.drawRightString(440, y, fmt_tl(it["unit_amount_cents"]))
+        c.drawRightString(width - 60, y, fmt_tl(it["quantity"] * it["unit_amount_cents"]))
+        y -= row_height
+
+    # Totals Section: kept together, moved to a new page when it does not fit
+    totals = []
+    if invoice.get("vat_rate"):
+        totals.append(("ARA TOPLAM:", invoice["subtotal_cents"]))
+        totals.append((f"KDV (%{invoice['vat_rate']}):", invoice["vat_cents"]))
+    totals.append(("GENEL TOPLAM:", invoice["total_cents"]))
+    totals.append(("TAHSİL EDİLEN:", invoice["paid_cents"]))
+    totals.append(("KALAN BAKİYE:", invoice["remaining_cents"]))
+    totals = [(label, fmt_tl(cents)) for label, cents in totals]
+
+    if y - 15 * len(totals) < 55:
+        y = new_page()
+    c.setStrokeColor(colors.HexColor("#dddddd"))
+    c.line(50, y + 8, width - 50, y + 8)
+    y -= 15
+
+    widest = max(pdfmetrics.stringWidth(amount, PDF_FONT_BOLD, 11) for _, amount in totals)
+    label_x = min(440, width - 60 - widest - 12)
+    c.setFillColor(colors.black)
+    for index, (label, amount) in enumerate(totals):
+        is_last = index == len(totals) - 1
+        c.setFont(PDF_FONT_BOLD, 11 if is_last else 10)
+        if is_last:
+            c.setFillColor(colors.HexColor("#b34e42" if invoice["remaining_cents"] > 0 else "#24745b"))
+        c.drawRightString(label_x, y, label)
+        c.drawRightString(width - 60, y, amount)
+        y -= 15
+
+    footer()
+    c.showPage()
+    c.save()
+    buf.seek(0)
+    return buf.getvalue()
+
+
+def fmt_tl(cents):
+    """Format kuruş as Turkish-style currency text, e.g. 1.234,50 TL."""
+    value = f"{abs(cents) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{'-' if cents < 0 else ''}{value} TL"
+
+
+def generate_summary_pdf(business_name, year, month, cards, categories_breakdown,
+                         monthly_series=None, recent_transactions=None, pending_invoices=None):
+    """Render the dashboard (cards, 12-month chart, tables, lists) as an A4 PDF."""
+    if not HAVE_REPORTLAB:
+        raise RuntimeError("PDF oluşturucu kütüphane (reportlab) yüklü değil.")
+    monthly_series = monthly_series or []
+    recent_transactions = recent_transactions or []
+    pending_invoices = pending_invoices or []
+
+    buf = io.BytesIO()
+    load_pdf_fonts()
+    c = canvas.Canvas(buf, pagesize=A4, initialFontName=PDF_FONT)
+    width, height = A4
+    month_name = MONTH_NAMES_TR[month - 1] if 1 <= month <= 12 else str(month)
+    state = {"page": 1}
+    green, dark, soft = colors.HexColor("#24745b"), colors.HexColor("#1b3b2b"), colors.HexColor("#f4f7f5")
+    income_color, expense_color = colors.HexColor("#24745b"), colors.HexColor("#c0574b")
+
+    def footer():
+        c.setFont(PDF_FONT, 8)
+        c.setFillColor(colors.HexColor("#777777"))
+        c.drawString(50, 40, "Hesap Ön Muhasebe Sistemi tarafından otomatik oluşturulmuştur.")
+        c.drawRightString(width - 50, 40, f"Sayfa {state['page']}")
+
+    def ensure_space(y, needed):
+        """Start a new page when fewer than `needed` points remain above the footer."""
+        if y - needed >= 65:
+            return y
+        footer()
+        c.showPage()
+        state["page"] += 1
+        c.setFont(PDF_FONT, 8)
+        c.setFillColor(colors.HexColor("#777777"))
+        c.drawString(50, height - 40, fit_text(f"{business_name} - Mali Durum Özet Raporu - {month_name} {year}", PDF_FONT, 8, width - 100))
+        return height - 70
+
+    def section_title(y, text):
+        c.setFont(PDF_FONT_BOLD, 11)
+        c.setFillColor(dark)
+        c.drawString(50, y, text)
+        return y - 20
+
+    def table_header(y, columns):
+        c.setFillColor(soft)
+        c.rect(50, y - 5, width - 100, 18, fill=True, stroke=False)
+        c.setFillColor(dark)
+        c.setFont(PDF_FONT_BOLD, 8.5)
+        for x, label, align in columns:
+            (c.drawRightString if align == "r" else c.drawString)(x, y, label)
+        c.setFillColor(colors.black)
+        return y - 18
+
+    # ---- Header ----
+    c.setFillColor(colors.black)
+    draw_business_name(c, business_name, height - 60, width - 240)
+    c.setFont(PDF_FONT, 9)
+    c.drawString(50, height - 75, "Mali Durum Özet Raporu")
+    c.setFont(PDF_FONT_BOLD, 14)
+    c.drawRightString(width - 50, height - 60, f"{month_name} {year}")
+    c.setFont(PDF_FONT, 8)
+    c.drawRightString(width - 50, height - 75, f"Oluşturulma: {today_local().strftime('%d.%m.%Y')}")
+    c.setLineWidth(1)
+    c.setStrokeColor(green)
+    c.line(50, height - 85, width - 50, height - 85)
+
+    # ---- Key figures ----
+    y = section_title(height - 115, "DÖNEM MALİ GÖSTERGELERİ")
+    metrics = [
+        ("Toplam Tahsil Edilen Gelir", fmt_tl(cards["income_cents"])),
+        ("Toplam Ödenen Gider", fmt_tl(cards["expense_cents"])),
+        ("Dönem Farkı (Net Kâr/Zarar)", fmt_tl(cards["net_cents"])),
+        ("Bekleyen Toplam Alacaklar (Faturalar)", fmt_tl(cards["pending_receivables_cents"])),
+    ]
+    if cards.get("overdue_receivables_cents"):
+        metrics.append(("  Bunun vadesi geçmiş kısmı", fmt_tl(cards["overdue_receivables_cents"])))
+    for label, val in metrics:
+        c.setFont(PDF_FONT, 9)
+        c.setFillColor(colors.black)
+        c.drawString(60, y, label)
+        c.setFont(PDF_FONT_BOLD, 9)
+        c.drawRightString(width - 60, y, val)
+        y -= 16
+
+    # ---- 12-month bar chart ----
+    y = ensure_space(y - 14, 190)
+    y = section_title(y, f"AYLIK GELİR / GİDER ({year})")
+    if monthly_series and any(m["income_cents"] or m["expense_cents"] for m in monthly_series):
+        chart_h, base_y = 105, y - 118
+        max_val = max(max(m["income_cents"], m["expense_cents"]) for m in monthly_series) or 1
+        max_label = fmt_tl(max_val).replace(" TL", "")
+        left = max(75, 55 + pdfmetrics.stringWidth(max_label, PDF_FONT, 7))
+        chart_w = width - 45 - left
+        c.setStrokeColor(colors.HexColor("#cccccc"))
+        c.setLineWidth(0.5)
+        c.line(left, base_y, left + chart_w, base_y)
+        c.setFont(PDF_FONT, 7)
+        c.setFillColor(colors.HexColor("#777777"))
+        c.drawRightString(left - 5, base_y + chart_h - 3, max_label)
+        c.drawRightString(left - 5, base_y - 3, "0")
+        group = chart_w / len(monthly_series)
+        bar_w = min(12, group * 0.32)
+        for i, m in enumerate(monthly_series):
+            cx = left + group * (i + 0.5)
+            for offset, key, col in ((-bar_w - 1, "income_cents", income_color), (1, "expense_cents", expense_color)):
+                h = m[key] / max_val * chart_h
+                if m[key] > 0:
+                    c.setFillColor(col)
+                    c.rect(cx + offset, base_y, bar_w, max(h, 0.8), fill=True, stroke=False)
+            c.setFillColor(colors.HexColor("#555555"))
+            c.drawCentredString(cx, base_y - 11, m["month_name"][:3])
+        c.setFillColor(income_color)
+        c.rect(width - 150, y + 2, 8, 8, fill=True, stroke=False)
+        c.setFillColor(expense_color)
+        c.rect(width - 95, y + 2, 8, 8, fill=True, stroke=False)
+        c.setFillColor(colors.black)
+        c.setFont(PDF_FONT, 8)
+        c.drawString(width - 139, y + 3, "Gelir")
+        c.drawString(width - 84, y + 3, "Gider")
+        y = base_y - 36
+    else:
+        c.setFont(PDF_FONT, 9)
+        c.setFillColor(colors.black)
+        c.drawString(60, y, f"{year} yılı için kayıtlı gelir veya gider bulunmamaktadır.")
+        y -= 24
+
+    # ---- Monthly table ----
+    if monthly_series:
+        y = ensure_space(y, 18 + 14 * (len(monthly_series) + 1))
+        y = section_title(y, f"AYLIK ÖZET TABLOSU ({year})")
+        y = table_header(y, [(60, "AY", "l"), (260, "GELİR", "r"), (370, "GİDER", "r"), (width - 60, "NET", "r")])
+        c.setFont(PDF_FONT, 8.5)
+        for m in monthly_series:
+            selected = m["month"] == f"{month:02d}"
+            c.setFont(PDF_FONT_BOLD if selected else PDF_FONT, 8.5)
+            c.setFillColor(colors.black)
+            c.drawString(60, y, m["month_name"])
+            c.drawRightString(260, y, fmt_tl(m["income_cents"]))
+            c.drawRightString(370, y, fmt_tl(m["expense_cents"]))
+            c.setFillColor(expense_color if m["net_cents"] < 0 else colors.black)
+            c.drawRightString(width - 60, y, fmt_tl(m["net_cents"]))
+            y -= 14
+        y -= 10
+
+    # ---- Expense breakdown ----
+    y = ensure_space(y, 60 + 14 * max(len(categories_breakdown), 1))
+    y = section_title(y, f"GİDERLERİN KATEGORİ DAĞILIMI ({month_name} {year})")
+    y = table_header(y, [(60, "KATEGORİ", "l"), (380, "TUTAR", "r"), (width - 60, "ORAN", "r")])
+    c.setFont(PDF_FONT, 8.5)
+    if not categories_breakdown:
+        c.drawString(60, y, "Bu dönemde kayıtlı gider bulunmamaktadır.")
+        y -= 14
+    else:
+        for cat in categories_breakdown:
+            c.drawString(60, y, fit_text(cat["category"], PDF_FONT, 8.5, 230))
+            c.drawRightString(380, y, fmt_tl(cat["cents"]))
+            c.drawRightString(width - 60, y, f"%{cat['percentage']:.1f}")
+            y -= 14
+    y -= 10
+
+    # ---- Recent transactions ----
+    y = ensure_space(y, 60 + 14 * max(len(recent_transactions), 1))
+    y = section_title(y, f"SON İŞLEMLER ({month_name} {year})")
+    y = table_header(y, [(60, "TARİH", "l"), (125, "AÇIKLAMA", "l"), (355, "KATEGORİ", "l"), (width - 60, "TUTAR", "r")])
+    c.setFont(PDF_FONT, 8.5)
+    if not recent_transactions:
+        c.drawString(60, y, "Bu ay için işlem kaydı bulunmamaktadır.")
+        y -= 14
+    else:
+        for tx in recent_transactions:
+            y_m_d = tx["date"].split("-")
+            c.setFillColor(colors.black)
+            c.drawString(60, y, f"{y_m_d[2]}.{y_m_d[1]}.{y_m_d[0]}")
+            c.drawString(125, y, fit_text(tx["description"], PDF_FONT, 8.5, 222))
+            c.drawString(355, y, fit_text(tx["category"], PDF_FONT, 8.5, 85))
+            sign = "+" if tx["type"] == "income" else "-"
+            c.setFillColor(income_color if tx["type"] == "income" else expense_color)
+            c.drawRightString(width - 60, y, f"{sign}{fmt_tl(tx['cents'])}")
+            y -= 14
+    y -= 10
+
+    # ---- Pending invoices ----
+    y = ensure_space(y, 60 + 14 * max(len(pending_invoices), 1))
+    y = section_title(y, "TAHSİLAT BEKLEYEN FATURALAR")
+    y = table_header(y, [(60, "MÜŞTERİ", "l"), (230, "FATURA NO", "l"), (330, "VADE", "l"), (width - 60, "KALAN", "r")])
+    c.setFont(PDF_FONT, 8.5)
+    if not pending_invoices:
+        c.setFillColor(colors.black)
+        c.drawString(60, y, "Tahsilat bekleyen fatura bulunmamaktadır.")
+        y -= 14
+    else:
+        for inv in pending_invoices:
+            y_m_d = inv["due_date"].split("-")
+            c.setFillColor(colors.black)
+            c.drawString(60, y, fit_text(inv["customer_name"], PDF_FONT, 8.5, 160))
+            c.drawString(230, y, fit_text(inv["invoice_number"], PDF_FONT, 8.5, 95))
+            due_text = f"{y_m_d[2]}.{y_m_d[1]}.{y_m_d[0]}" + (" (GECİKMİŞ)" if inv["is_overdue"] else "")
+            c.setFillColor(expense_color if inv["is_overdue"] else colors.black)
+            c.drawString(330, y, due_text)
+            c.setFillColor(colors.black)
+            c.drawRightString(width - 60, y, fmt_tl(inv["remaining_cents"]))
+            y -= 14
+
+    footer()
+    c.showPage()
+    c.save()
+    buf.seek(0)
+    return buf.getvalue()

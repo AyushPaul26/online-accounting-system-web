@@ -9,6 +9,7 @@ from hesap.security import login_required
 
 
 bp = Blueprint("transactions", __name__)
+
 LOCKED_TRANSACTION_MESSAGE = (
     "Bu gelir kaydı bir fatura tahsilatından oluşturuldu. "
     "Değiştirmek veya silmek için ilgili faturanın tahsilat geçmişini kullanın."
