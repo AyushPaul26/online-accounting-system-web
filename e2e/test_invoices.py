@@ -7,6 +7,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from browser_case import NOW, TODAY, BrowserTestCase, expect
 
+NO_INVOICES = {"items": [], "total": 0, "page": 1, "limit": 50}
+
 
 class CustomerTests(BrowserTestCase):
     def test_add_customer(self):
@@ -76,7 +78,7 @@ class InvoiceFilterTests(BrowserTestCase):
         self.search.press_sequentially("ftr-10")
         self.expect_invoices("FTR-102", "FTR-101")
         expect(self.search).to_be_focused()
-        expect(self.page.locator("#invoice-filter-status")).to_have_text("2 fatura görüntüleniyor")
+        expect(self.page.locator("#invoice-filter-status")).to_have_text("2 fatura bulundu.")
 
         self.search.fill("IŞIK")
         self.expect_invoices("FTR-203", "FTR-101")
@@ -161,7 +163,7 @@ class InvoiceFilterTests(BrowserTestCase):
 
         def answer(route):
             requests.append(urlsplit(route.request.url))
-            route.fulfill(json=[])
+            route.fulfill(json=NO_INVOICES)
 
         self.page.route("**/api/invoices?*", answer)
         self.page.route("**/api/reports/invoices/export*", answer)
@@ -176,7 +178,8 @@ class InvoiceFilterTests(BrowserTestCase):
         latest = {request.path: parse_qs(request.query) for request in requests}
         expected = {"q": ["A&B %1"], "customer_id": [str(self.isik["id"])], "status": ["overdue"],
                     "due_from": ["2026-04-01"], "due_to": ["2026-04-30"]}
-        self.assertEqual(latest, {"/api/invoices": expected, "/api/reports/invoices/export": expected})
+        self.assertEqual(latest, {"/api/invoices": {**expected, "limit": ["50"], "page": ["1"]},
+                                  "/api/reports/invoices/export": expected})
 
     def test_typing_sends_one_request_and_a_late_answer_is_ignored(self):
         queries, held = [], []
@@ -198,13 +201,13 @@ class InvoiceFilterTests(BrowserTestCase):
         self.expect_invoices("FTR-203", "FTR-102", "FTR-101")  # yanıt beklenirken liste ekranda kalır
         self.search.fill("203")
         self.expect_invoices("FTR-203")
-        held[0].fulfill(json=[])
+        held[0].fulfill(json=NO_INVOICES)
         self.page.wait_for_timeout(200)
         self.expect_invoices("FTR-203")
         self.assertEqual(queries, ["101", "203"])
 
     def test_empty_account_and_failed_request_messages(self):
-        self.page.route("**/api/invoices*", lambda route: route.fulfill(json=[]))
+        self.page.route("**/api/invoices*", lambda route: route.fulfill(json=NO_INVOICES))
         self.page.reload()
         expect(self.empty).to_contain_text("Henüz fatura yok")
         expect(self.empty.get_by_role("button", name="İlk faturayı oluştur")).to_be_visible()
@@ -215,6 +218,7 @@ class InvoiceFilterTests(BrowserTestCase):
         self.search.fill("101")
         expect(self.empty).to_contain_text("Geçersiz tarih.")
         expect(self.page.locator("#invoice-filter-status")).to_have_text("Faturalar yüklenemedi: Geçersiz tarih.")
+        self.page.unroute("**/api/invoices?*")
         self.page.get_by_role("button", name="Filtreleri temizle").click()
         self.expect_invoices("FTR-203", "FTR-102", "FTR-101")
 

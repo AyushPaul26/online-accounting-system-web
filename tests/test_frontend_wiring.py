@@ -56,41 +56,83 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertTrue((ROOT / "vendor" / "LICENSE-chartjs.md").is_file())
 
 
-    def test_payment_changes_refresh_the_transactions_list(self):
-        refresh = 'if(currentRoute==="transactions")refreshRecords();'
-        add_flow = APP_JS[APP_JS.index('$("invoice-payment-form").addEventListener("submit"'):]
-        add_flow = add_flow[:add_flow.index("\n});")]
-        delete_flow = APP_JS[APP_JS.index("async function deleteInvoicePayment("):]
-        delete_flow = delete_flow[:delete_flow.index("\n}")]
-        for label, source in (("ekleme", add_flow), ("silme", delete_flow)):
-            with self.subTest(label):
-                self.assertIn(refresh, source)
+    def test_every_change_refreshes_the_open_view(self):
+        self.assertIn('currentRoute==="dashboard"?loadDashboard():lists[currentRoute].load()', APP_JS)
+        for start, end in (
+            ('$("transaction-form").addEventListener("submit"', "\n});"),
+            ("function transactionRow(record)", "\n}"),  # silme
+            ('$("customer-form").addEventListener("submit"', "\n});"),
+            ('$("customer-delete-confirm").addEventListener("click"', "\n});"),
+            ('$("invoice-form").addEventListener("submit"', "\n});"),
+            ('$("invoice-payment-form").addEventListener("submit"', "\n});"),
+            ("async function cancelInvoice(", "\n}"),
+            ("async function deleteInvoice(", "\n}"),
+            ("async function deleteInvoicePayment(", "\n}"),
+            ("async function offerLegacyImport()", "\n}"),
+        ):
+            with self.subTest(start):
+                source = APP_JS[APP_JS.index(start):]
+                self.assertIn("refreshView();", source[:source.index(end)])
 
 
-    def test_invoice_list_and_csv_share_the_server_side_filters(self):
-        fields = re.search(r"const invoiceFilters = \{(.+?)\};", APP_JS).group(1)
-        self.assertEqual(re.findall(r"(\w+):", fields), ["q", "customer_id", "status", "due_from", "due_to"])
-        for element_id in re.findall(r'"([\w-]+)"', fields):
+    def test_lists_and_csv_share_the_server_side_filters(self):
+        expected = {
+            "transaction": ["q", "type", "month"],
+            "customer": ["q"],
+            "invoice": ["q", "customer_id", "status", "due_from", "due_to"],
+        }
+        for name, params in expected.items():
+            with self.subTest(name):
+                fields = re.search(rf"const {name}Filters = \{{(.+?)\}};", APP_JS).group(1)
+                self.assertEqual(re.findall(r"(\w+):", fields), params)
+                for element_id in re.findall(r'"([\w-]+)"', fields):
+                    self.assertRegex(INDEX_HTML, rf'<(input|select) id="{element_id}"[^>]* autocomplete="off"')
+        for element_id in re.findall(r'"([\w-]+)"', re.search(r"const invoiceFilters = \{(.+?)\};", APP_JS).group(1)):
             with self.subTest(element_id):
                 self.assertRegex(INDEX_HTML, rf'<label[^>]*>[^<]+<(input|select) id="{element_id}"')
-        self.assertIn("query=invoiceQuery()", APP_JS)
-        self.assertIn("api(`/api/invoices${query}`,{signal:request.signal})", APP_JS)
-        self.assertIn("`/api/reports/invoices/export${invoiceQuery()}`", APP_JS)
-        self.assertNotIn("invoices.filter(", APP_JS)
+        self.assertIn("filter=query()", APP_JS)
+        csv = APP_JS[APP_JS.index("function downloadListCsv("):]
+        self.assertIn("downloadReport(`${path}${list.query()}`", csv[:csv.index("\n}")])
+        self.assertIn('downloadListCsv(lists.transactions,"/api/reports/transactions/export"', APP_JS)
+        self.assertIn('downloadListCsv(lists.invoices,"/api/reports/invoices/export"', APP_JS)
 
-    def test_new_invoice_request_aborts_the_previous_one(self):
-        source = APP_JS[APP_JS.index("async function loadInvoices("):]
-        source = source[:source.index("\n}")]
-        self.assertIn("invoiceRequest?.abort();", source)
-        self.assertEqual(source.count("if(request.signal.aborted)return;"), 2)
-        self.assertRegex(INDEX_HTML, r'<p id="invoice-filter-status" class="sr-only" role="status">')
+    def test_lists_are_never_requested_without_a_limit(self):
+        self.assertIn("const pageSize = 50;", APP_JS)
+        self.assertIn("limit=${pageSize}&page=${page}", APP_JS)
+        self.assertNotRegex(APP_JS, r"""api\(["'`]/api/(transactions|customers|invoices)["'`]\)""")
+        self.assertIn('api("/api/transactions?limit=1&page=1")', APP_JS)  # eski kayıtları aktarma yalnızca toplamı sorar
 
-    def test_customer_changes_refresh_the_invoice_customer_filter(self):
+    def test_every_list_has_the_shared_paging_elements(self):
+        prefixes = re.findall(r'createList\(\{ prefix:"([\w-]*)"', APP_JS)
+        self.assertEqual(prefixes, ["", "invoice-", "customer-"])
+        for prefix in prefixes:
+            with self.subTest(prefix):
+                for name in ("rows", "count", "record-info", "empty-title", "empty-copy", "empty-add"):
+                    self.assertIn(f' id="{prefix}{name}"', INDEX_HTML)
+                self.assertRegex(INDEX_HTML, rf'<p id="{prefix}filter-status" class="sr-only" role="status">')
+                self.assertRegex(INDEX_HTML, rf'id="{prefix}table-wrap" role="region" aria-label="[^"]+" tabindex="-1" hidden>')
+                self.assertRegex(INDEX_HTML, rf'<div id="{prefix}empty" class="empty" tabindex="-1" hidden>')
+                self.assertRegex(INDEX_HTML, rf'<nav class="pager" id="{prefix}pager" aria-label="[^"]+" hidden>')
+                for name, label in (("previous", "Önceki"), ("next", "Sonraki"), ("retry", "Tekrar dene")):
+                    self.assertRegex(INDEX_HTML, rf'<button [^>]*id="{prefix}{name}" type="button"[^>]*>{label}</button>')
+
+    def test_new_list_request_aborts_the_previous_one(self):
+        source = APP_JS[APP_JS.index(" async function load({"):]
+        source = source[:source.index("\n }")]
+        self.assertIn("request?.abort();", source)
+        self.assertEqual(source.count("if (current.signal.aborted) return;"), 3)  # yanıt, boşalan sayfa, hata
+
+    def test_customer_selects_use_the_options_endpoint(self):
         # customers yalnızca setCustomers içinde değişir; seçenekler de orada yenilenir.
         self.assertEqual(len(re.findall(r"\bcustomers\s*=(?!=)", APP_JS)), 2)
         source = APP_JS[APP_JS.index("function setCustomers(list)"):]
         self.assertIn("customers=list;", source)
         self.assertIn("new Option(customer.name,String(customer.id))", source[:source.index("\n}")])
+        self.assertEqual(APP_JS.count('api("/api/customers/options"'), 1)
+        for start in ('$("customer-form").addEventListener("submit"', '$("customer-delete-confirm").addEventListener("click"'):
+            with self.subTest(start):
+                source = APP_JS[APP_JS.index(start):]
+                self.assertIn("loadCustomerOptions();", source[:source.index("\n});")])
 
 
     def test_new_dashboard_request_aborts_the_previous_one(self):
@@ -113,6 +155,7 @@ class FrontendWiringTests(unittest.TestCase):
         source = source[:source.index("\n}")]
         asked = source.index("if (!confirm(")
         self.assertIn("${legacy.length} kayıt", source[asked:])
+        self.assertLess(source.index(".total>0) return;"), asked)
         self.assertLess(asked, source.index("/api/transactions/import"))
         self.assertLess(asked, source.index("localStorage.removeItem(storageKey)"))
         self.assertIn("sessionStorage.setItem(importDeclinedKey", source)
@@ -177,7 +220,7 @@ class FrontendWiringTests(unittest.TestCase):
 
 
     def test_invoice_tables_become_cards_without_losing_table_roles(self):
-        self.assertIn('prepareCardTable($("invoice-rows").closest("table"));', APP_JS)
+        self.assertIn('prepareCardTable(rows.closest("table"));', APP_JS)
         self.assertIn("table.append(tbody);prepareCardTable(table);", APP_JS)
         helper = APP_JS[APP_JS.index("function prepareCardTable(table)"):]
         helper = helper[:helper.index("\n}")]
@@ -188,10 +231,6 @@ class FrontendWiringTests(unittest.TestCase):
 
 
     def test_transaction_and_customer_tables_become_cards_on_narrow_screens(self):
-        for rows, function in (("rows", "function render()"), ("rows", "async function loadRecords()"), ("customer-rows", "function renderCustomers()")):
-            with self.subTest(function):
-                body = APP_JS[APP_JS.index(function):]
-                self.assertIn(f'prepareCardTable($("{rows}").closest("table"));', body[:body.index("\n}")])
         mobile = STYLES_CSS[STYLES_CSS.index("/* Dar ekranda fatura, işlem ve müşteri tabloları"):]
         for table in ("transaction-table", "customer-table"):
             with self.subTest(table):

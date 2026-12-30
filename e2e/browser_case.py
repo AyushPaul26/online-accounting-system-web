@@ -174,6 +174,14 @@ class BrowserTestCase(unittest.TestCase):
         return self.post(
             "/api/transactions", type=kind, cents=cents, date=TODAY, category=category, description=description)
 
+    def add_transactions(self, count, name="Kayıt", kind="income"):
+        """Tek istekle ``count`` kayıt; adları sıra numaralıdır ve listede en büyük numara üsttedir. Yalnızca boş hesapta."""
+        category = {"income": INCOME_CATEGORY, "expense": "Kira"}[kind]
+        records = [{"type": kind, "cents": number * 100, "date": TODAY, "category": category,
+                    "description": f"{name} {number:03}"} for number in range(1, count + 1)]
+        response = self.context.request.post("/api/transactions/import", data=records)
+        self.assertTrue(response.ok, response.text())
+
     # --- Arayüz yardımcıları: liste veya form değişirse seçiciler yalnızca burada güncellenir ---
 
     def open_page(self, route):
@@ -207,6 +215,14 @@ class BrowserTestCase(unittest.TestCase):
         expect(self.page.locator("#invoice-rows .invoice-number-cell")).to_have_text(list(numbers))
         expect(self.page.locator("#invoice-count")).to_have_text(str(len(numbers)))
         expect(self.page.locator("#invoice-table-wrap")).to_be_visible(visible=bool(numbers))
+
+    def expect_page_info(self, route, text):
+        """Listenin altındaki kayıt aralığı, ör. ``51–100 / 120 kayıt``."""
+        prefix = {"transactions": "", "invoices": "invoice-", "customers": "customer-"}[route]
+        expect(self.page.locator(f"#{prefix}record-info")).to_have_text(text)
+
+    def turn_page(self, label):
+        self.page.get_by_role("button", name=label, exact=True).click()
 
     def expect_toast(self, text):
         expect(self.page.locator("#toast")).to_have_text(text)

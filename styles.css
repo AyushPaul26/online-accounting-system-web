@@ -351,6 +351,12 @@ h2 {
 .table-wrap {
   position: relative; /* içindeki .sr-only öğeleri sayfayı genişletmesin */
   overflow: auto;
+  scroll-margin-top: 12px;
+}
+.table-wrap:focus-visible,
+.empty:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: -3px;
 }
 table {
   border-collapse: collapse;
@@ -433,12 +439,26 @@ td:first-child {
 }
 .ledger-footer {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 15px 24px;
   border-top: 1px solid var(--line);
   font-size: 12px;
-  color: #91a095;
+  color: var(--text-soft);
+}
+.pager {
+  display: flex;
+  gap: 8px;
+}
+.pager button {
+  min-width: 88px;
+  min-height: 40px;
+}
+.pager button:disabled {
+  background: none;
+  opacity: 0.5;
+  cursor: default;
 }
 .bottom-note {
   font-size: 12px;
@@ -667,8 +687,14 @@ form select {
   .ledger-footer {
     padding: 14px 16px;
   }
-  .ledger-footer span:last-child {
-    display: none;
+  .ledger-footer:has(.pager:not([hidden])) {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+  .pager button {
+    flex: 1;
+    min-height: 44px;
   }
   .form-grid {
     grid-template-columns: 1fr;
