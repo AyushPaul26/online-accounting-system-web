@@ -41,8 +41,8 @@ class InvoiceTests(BrowserTestCase):
         form.get_by_label("Açıklama").fill("Danışmanlık")
         form.get_by_label("Miktar").fill("2")
         form.get_by_label("Birim fiyat (TL)").fill("500")
-        form.get_by_label("KDV uygula").check()
-        expect(form.locator("#invoice-grand-total")).to_have_text("₺1.200,00")
+        form.get_by_label("KDV oranı").select_option("20")
+        expect(form.locator(".invoice-grand-total strong")).to_have_text("₺1.200,00")
         form.get_by_role("button", name="Faturayı kaydet").click()
         self.expect_toast("Fatura oluşturuldu.")
         expect(self.page.locator("#invoice-detail-title")).to_have_text("FTR-E2E")
@@ -52,6 +52,135 @@ class InvoiceTests(BrowserTestCase):
         expect(row).to_contain_text("Işık Ltd.")
         expect(row).to_contain_text("₺1.200,00")
         expect(row).to_contain_text("Ödenmedi")
+
+
+class LineVatTests(BrowserTestCase):
+    """KDV oranı kaleme aittir; formdaki toplam sunucunun hesabıyla kuruşu kuruşuna aynı olmalıdır."""
+
+    def setUp(self):
+        super().setUp()
+        self.register()
+        self.customer = self.add_customer("Işık Ltd.")
+        self.form, self.detail = self.page.locator("#invoice-form"), self.page.locator("#invoice-detail-dialog")
+
+    def open_new_invoice(self):
+        self.open_page("invoices")
+        self.page.get_by_role("button", name="Yeni fatura").click()
+        self.form.get_by_label("Müşteri *").select_option(label="Işık Ltd.")
+        self.form.get_by_label("Fatura numarası").fill("FTR-1")
+
+    def item(self, number):
+        return self.form.get_by_role("group", name=f"{number}. kalem", exact=True)
+
+    def fill_item(self, number, price, vat_rate=None):
+        """``vat_rate`` verilmezse satırın kendi oranı kalır."""
+        if number > 1:
+            self.form.get_by_role("button", name="Kalem ekle").click()
+        item = self.item(number)
+        item.get_by_label("Açıklama").fill(f"Kalem {number}")
+        item.get_by_label("Birim fiyat (TL)").fill(price)
+        if vat_rate is not None:
+            item.get_by_label("KDV oranı").select_option(str(vat_rate))
+
+    def expect_rates(self, *rates):
+        fields = self.form.get_by_label("KDV oranı")
+        expect(fields).to_have_count(len(rates))
+        for index, rate in enumerate(rates):
+            expect(fields.nth(index)).to_have_value(str(rate))
+
+    def expect_totals(self, *lines, box=None):
+        """Toplam kutusundaki satırlar: (etiket, tutar), sırasıyla ve eksiksiz."""
+        box = box or self.form.locator("#invoice-totals")
+        expect(box.locator("div > span")).to_have_text([label for label, _ in lines])
+        expect(box.locator("div > strong")).to_have_text([amount for _, amount in lines])
+
+    def expect_detail(self, rates, *lines):
+        expect(self.detail.locator("#invoice-detail-title")).to_have_text("FTR-1")
+        table = self.detail.locator(".invoice-detail-table-wrap")
+        expect(table.get_by_role("columnheader", name="KDV", exact=True)).to_have_count(1)
+        expect(table.locator("tbody td:nth-child(4)")).to_have_text([f"%{rate}" for rate in rates])
+        total = lines[-1][1]
+        self.expect_totals(*lines, ("Toplam tahsilat", "₺0,00"), ("Kalan bakiye", total),
+                           box=self.detail.locator(".invoice-detail-totals"))
+
+    def saved_invoice(self):
+        summary = self.context.request.get("/api/invoices").json()[0]
+        return self.context.request.get(f"/api/invoices/{summary['id']}").json()
+
+    def test_form_total_equals_the_server_total_when_rounding_matters(self):
+        # KDV oran grubu başına yuvarlanır: %10 için 15 kuruş -> 2, %1 için 50 kuruş -> 1; toplam 3 kuruş.
+        # Satır satır yuvarlansaydı 4, yalnızca en sonda yuvarlansaydı 2 kuruş olurdu.
+        self.open_new_invoice()
+        for number, (price, rate) in enumerate((("0.05", 10), ("0.05", 10), ("0.50", 1), ("0.05", 10)), start=1):
+            self.fill_item(number, price, rate)
+        lines = (("Ara toplam", "₺0,65"), ("KDV (%1)", "₺0,01"), ("KDV (%10)", "₺0,02"), ("Genel toplam", "₺0,68"))
+        self.expect_totals(*lines)
+        self.form.get_by_role("button", name="Faturayı kaydet").click()
+        self.expect_toast("Fatura oluşturuldu.")
+        self.expect_detail((10, 10, 1, 10), *lines)
+        saved = self.saved_invoice()
+        self.assertEqual((saved["subtotal_cents"], saved["vat_cents"], saved["total_cents"]), (65, 3, 68))
+
+    def test_mixed_rates_and_the_rate_of_a_new_line(self):
+        self.open_new_invoice()
+        self.expect_rates(0)
+        self.fill_item(1, "100")
+        self.expect_totals(("Ara toplam", "₺100,00"), ("Genel toplam", "₺100,00"))  # %0 için satır yok
+        self.fill_item(2, "200", 20)
+        self.fill_item(3, "300")
+        self.expect_rates(0, 20, 20)
+        self.expect_totals(("Ara toplam", "₺600,00"), ("KDV (%20)", "₺100,00"), ("Genel toplam", "₺700,00"))
+        self.item(3).get_by_label("KDV oranı").select_option("10")
+        self.fill_item(4, "0.01")
+        self.expect_rates(0, 20, 10, 10)
+        self.item(4).get_by_role("button").click()
+        expect(self.item(3).get_by_label("Açıklama")).to_be_focused()
+        lines = (("Ara toplam", "₺600,00"), ("KDV (%10)", "₺30,00"), ("KDV (%20)", "₺40,00"), ("Genel toplam", "₺670,00"))
+        self.expect_totals(*lines)
+        self.form.get_by_role("button", name="Faturayı kaydet").click()
+        self.expect_detail((0, 20, 10), *lines)
+        self.detail.get_by_role("button", name="Kapat").click()
+        expect(self.row("invoices", "FTR-1")).to_contain_text("₺670,00")
+
+    def test_editing_keeps_the_saved_rates(self):
+        self.add_invoice(self.customer, items=[
+            {"description": f"Kalem {rate}", "quantity": 1, "unit_amount_cents": 10_000, "vat_rate": rate}
+            for rate in (20, 0, 1, 10)])
+        self.open_page("invoices")
+        self.row_button(self.row("invoices", "FTR-1"), "Detay").click()
+        self.detail.get_by_role("button", name="Düzenle").click()
+        self.expect_rates(20, 0, 1, 10)
+        self.expect_totals(("Ara toplam", "₺400,00"), ("KDV (%1)", "₺1,00"), ("KDV (%10)", "₺10,00"),
+                           ("KDV (%20)", "₺20,00"), ("Genel toplam", "₺431,00"))
+        self.item(1).get_by_role("button").click()
+        expect(self.item(1).get_by_label("Açıklama")).to_have_value("Kalem 0")
+        lines = (("Ara toplam", "₺300,00"), ("KDV (%1)", "₺1,00"), ("KDV (%10)", "₺10,00"), ("Genel toplam", "₺311,00"))
+        self.expect_totals(*lines)
+        self.form.get_by_role("button", name="Değişiklikleri kaydet").click()
+        self.expect_toast("Fatura güncellendi.")
+        self.expect_detail((0, 1, 10), *lines)
+
+    def test_largest_amounts_fit_every_width(self):
+        self.add_invoice(self.customer, items=[
+            {"description": "K" * 200, "quantity": 99, "unit_amount_cents": 99_999_999_999, "vat_rate": 20},
+            {"description": "Danışmanlık", "quantity": 100_000, "unit_amount_cents": 900, "vat_rate": 10},
+            {"description": "Eğitim", "quantity": 1, "unit_amount_cents": 1_000_000, "vat_rate": 1}])
+        self.open_page("invoices")
+        self.row_button(self.row("invoices", "FTR-1"), "Detay").click()
+        self.expect_fits("#invoice-detail-dialog")
+        self.detail.get_by_role("button", name="Düzenle").click()
+        self.expect_fits("#invoice-dialog")
+
+    def expect_fits(self, dialog):
+        """Pencere, içindeki tablo, satırlar ve toplamlar hiçbir genişlikte yana taşmamalı."""
+        boxes = f"{dialog}, {dialog} :is(.table-wrap, .invoice-item-row, .invoice-item-row > *, .invoice-item-row select, " \
+                ".invoice-totals, .invoice-totals > div, .invoice-detail-totals, .invoice-detail-totals > div)"
+        for width in (1280, 768, 375, 320):
+            self.page.set_viewport_size({"width": width, "height": 900})
+            with self.subTest(dialog=dialog, width=width):
+                overflowing = self.page.locator(boxes).evaluate_all(
+                    "boxes => boxes.filter(box => box.scrollWidth > box.clientWidth).map(box => box.className || box.tagName)")
+                self.assertEqual(overflowing, [])
 
 
 class InvoiceFilterTests(BrowserTestCase):

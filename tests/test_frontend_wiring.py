@@ -297,6 +297,19 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertNotIn("innerHTML", source[:source.index("\n}")])
         self.assertRegex(STYLES_CSS, r"\.invoice-parties p \{[^}]*white-space: pre-line;")
 
+    def test_vat_rate_belongs_to_the_invoice_line(self):
+        self.assertIn("const vatRates = [0, 1, 10, 20];", APP_JS)
+        self.assertRegex(APP_JS, r"result\.push\(\{description,quantity:[^}]*,vat_rate:Number\(")
+        payload = re.search(r"const payload=\{customer_id:(.+?)\};", APP_JS).group(1)
+        self.assertNotIn("vat_rate", payload)  # sunucu fatura düzeyindeki oranı reddeder
+        self.assertNotIn("invoice.vat_rate", APP_JS)
+        self.assertIn("vatLines(invoice.vat_breakdown)", APP_JS)
+
+    def test_live_vat_uses_whole_cents(self):
+        source = APP_JS[APP_JS.index("function invoiceItemAmounts("):APP_JS.index("async function openInvoiceDialog(")]
+        self.assertNotRegex(source, r"Math\.|parseFloat|toFixed")
+        self.assertIn("scaled=cents*vat_rate+50;return {vat_rate,vat_cents:(scaled-scaled%100)/100}", source)
+
     def test_payment_date_is_limited_like_the_api(self):
         self.assertIn("paymentDate.min=invoice.issue_date; paymentDate.max=today();", APP_JS)
         self.assertIn("if(paymentDate<activePaymentInvoice.issue_date)", APP_JS)

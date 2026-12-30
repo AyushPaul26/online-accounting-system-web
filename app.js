@@ -11,6 +11,7 @@ const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric"
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
 let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, customerRequest = null, companyRequest = null, companySave = null;
 const pageSize = 50; // listelerde sayfa başına kayıt
+const vatRates = [0, 1, 10, 20];
 const numberText = (value) => new Intl.NumberFormat("tr-TR").format(value);
 const transactionFilters = { q:"search", type:"type-filter", category_id:"category-filter", month:"month-filter" }; // API parametresi: alan
 const customerFilters = { q:"customer-search" };
@@ -399,56 +400,69 @@ function invoiceRow(invoice){
  row.append(actionCell);
  return row;
 }
-function addInvoiceItem(item={}){
- const row=document.createElement("div"); row.className="invoice-item-row";
+function addInvoiceItem(item={}){ // yeni kalem, son kalemin KDV oranıyla gelir
+ const vatRate=item.vat_rate??Number($("invoice-items").querySelector(".invoice-item-row:last-child .invoice-item-vat")?.value||0);
+ const row=document.createElement("div"); row.className="invoice-item-row"; row.setAttribute("role","group");
  const descLabel=document.createElement("label"); descLabel.textContent="Açıklama";
  const description=document.createElement("input"); description.className="invoice-item-description"; description.type="text"; description.maxLength=200; description.placeholder="Ürün veya hizmet"; description.value=item.description||""; description.required=true; descLabel.append(description);
  const qtyLabel=document.createElement("label"); qtyLabel.textContent="Miktar";
  const quantity=document.createElement("input"); quantity.className="invoice-item-quantity"; quantity.type="number"; quantity.min="1"; quantity.max="100000"; quantity.step="1"; quantity.value=String(item.quantity||1); quantity.required=true; qtyLabel.append(quantity);
  const priceLabel=document.createElement("label"); priceLabel.textContent="Birim fiyat (TL)";
  const price=document.createElement("input"); price.className="invoice-item-price"; price.type="number"; price.min="0.01"; price.max="999999999.99"; price.step="0.01"; price.placeholder="0,00"; price.value=item.unit_amount_cents?(item.unit_amount_cents/100).toFixed(2):""; price.required=true; priceLabel.append(price);
+ const vatLabel=document.createElement("label"); vatLabel.textContent="KDV oranı";
+ const vat=document.createElement("select"); vat.className="invoice-item-vat"; vat.append(...vatRates.map(rate=>new Option(`%${rate}`,String(rate)))); vat.value=String(vatRate); vatLabel.append(vat);
  const sumBox=document.createElement("div"); sumBox.className="invoice-item-sum"; sumBox.innerHTML="<span>Satır toplamı</span><strong>₺0,00</strong>";
  const remove=document.createElement("button"); remove.type="button"; remove.className="remove-invoice-item"; remove.textContent="Sil"; remove.setAttribute("aria-label","Bu fatura kalemini kaldır");
- row.append(descLabel,qtyLabel,priceLabel,sumBox,remove); $("invoice-items").append(row);
- row.querySelectorAll("input").forEach(input=>input.addEventListener("input",updateInvoiceTotals));
- remove.addEventListener("click",()=>{row.remove();updateInvoiceTotals();}); updateInvoiceTotals();
+ row.append(descLabel,qtyLabel,priceLabel,vatLabel,sumBox,remove); $("invoice-items").append(row);
+ row.querySelectorAll("input,select").forEach(field=>field.addEventListener("input",updateInvoiceTotals));
+ remove.addEventListener("click",()=>{const neighbour=row.nextElementSibling||row.previousElementSibling;row.remove();updateInvoiceTotals();(neighbour?.querySelector("input")||$("invoice-add-item")).focus();}); updateInvoiceTotals();
+}
+function invoiceItemAmounts(row){ // fiyat metinden kuruşa çevrilir; hesap yalnızca tam sayıyla yapılır
+ const quantity=Number(row.querySelector(".invoice-item-quantity").value), price=/^(\d+)(?:\.(\d{1,2}))?$/.exec(row.querySelector(".invoice-item-price").value);
+ const unitCents=price?Number(price[1])*100+Number((price[2]||"").padEnd(2,"0")):0, lineCents=quantity*unitCents;
+ if(!Number.isInteger(quantity)||quantity<1||quantity>100000||unitCents<1||unitCents>99999999999||!Number.isSafeInteger(lineCents))return null;
+ return {quantity,unitCents,lineCents};
 }
 function invoiceItemData(){
  const result=[];
  for(const row of $("invoice-items").querySelectorAll(".invoice-item-row")){
   const description=row.querySelector(".invoice-item-description").value.trim();
-  const quantity=Number(row.querySelector(".invoice-item-quantity").value);
-  const priceText=row.querySelector(".invoice-item-price").value;
-  if(!description||description.length>200||!Number.isInteger(quantity)||quantity<1||quantity>100000||!/^\d+(?:\.\d{1,2})?$/.test(priceText))return null;
-  const unitCents=Math.round(Number(priceText)*100), lineCents=unitCents*quantity;
-  if(!Number.isSafeInteger(unitCents)||unitCents<1||unitCents>99999999999||!Number.isSafeInteger(lineCents))return null;
-  result.push({description,quantity,unit_amount_cents:unitCents});
+  const amounts=invoiceItemAmounts(row);
+  if(!description||description.length>200||!amounts)return null;
+  result.push({description,quantity:amounts.quantity,unit_amount_cents:amounts.unitCents,vat_rate:Number(row.querySelector(".invoice-item-vat").value)});
  }
  return result.length?result:null;
 }
+function totalLine(label,cents,emphasis=false){
+ const line=document.createElement("div"),name=document.createElement("span"),amount=document.createElement("strong");
+ if(emphasis)line.className="invoice-grand-total";
+ name.textContent=label;amount.textContent=currency(cents);line.append(name,amount);
+ return line;
+}
+const vatLines=breakdown=>breakdown.filter(group=>group.vat_rate>0).map(group=>totalLine(`KDV (%${group.vat_rate})`,group.vat_cents));
+function vatBreakdown(subtotals){ // sunucudaki kural: KDV her oran grubu için bir kez, yarım yukarı yuvarlanır
+ return [...subtotals].sort(([a],[b])=>a-b).map(([vat_rate,cents])=>{const scaled=cents*vat_rate+50;return {vat_rate,vat_cents:(scaled-scaled%100)/100};});
+}
 function updateInvoiceTotals(){
- let subtotal=0;
- for(const row of $("invoice-items").querySelectorAll(".invoice-item-row")){
-  const qty=Number(row.querySelector(".invoice-item-quantity").value), price=Number(row.querySelector(".invoice-item-price").value);
-  const line=Number.isInteger(qty)&&qty>0&&Number.isFinite(price)&&price>0?Math.round(price*100)*qty:0;
-  row.querySelector(".invoice-item-sum strong").textContent=currency(Number.isSafeInteger(line)?line:0); if(Number.isSafeInteger(line))subtotal+=line;
- }
- const vatEnabled=$("invoice-vat-enabled").checked, rate=Number($("invoice-vat-rate").value), vat=vatEnabled?Math.round(subtotal*rate/100):0;
- $("invoice-subtotal").textContent=currency(subtotal); $("invoice-vat-total").textContent=currency(vat); $("invoice-vat-label").textContent=`KDV (%${rate})`;
- $("invoice-vat-row").hidden=!vatEnabled; $("invoice-grand-total").textContent=currency(subtotal+vat);
+ let subtotal=0; const subtotals=new Map();
+ $("invoice-items").querySelectorAll(".invoice-item-row").forEach((row,index)=>{
+  const line=invoiceItemAmounts(row)?.lineCents||0, rate=Number(row.querySelector(".invoice-item-vat").value);
+  row.setAttribute("aria-label",`${index+1}. kalem`); row.querySelector(".invoice-item-sum strong").textContent=currency(line);
+  subtotal+=line; subtotals.set(rate,(subtotals.get(rate)||0)+line);
+ });
+ const breakdown=vatBreakdown(subtotals), total=breakdown.reduce((sum,group)=>sum+group.vat_cents,subtotal);
+ $("invoice-totals").replaceChildren(totalLine("Ara toplam",subtotal),...vatLines(breakdown),totalLine("Genel toplam",total,true));
 }
 async function openInvoiceDialog(invoice=null){
  if(!customersLoaded){await loadCustomerOptions();if(!customersLoaded)return;}
  editingInvoiceId=invoice?invoice.id:null;
- $("invoice-form").reset(); $("vat-rate-wrap").hidden=true; $("invoice-items").replaceChildren();
+ $("invoice-form").reset(); $("invoice-items").replaceChildren();
  const select=$("invoice-customer"); select.replaceChildren(new Option("Müşteri seçin",""),...customers.map(customer=>new Option(customer.name,String(customer.id))));
  $("invoice-no-customer").hidden=customers.length>0; $("invoice-save-button").disabled=customers.length===0;
  if(invoice){
   for(const item of invoice.items)addInvoiceItem(item);
   select.value=String(invoice.customer_id); $("invoice-number").value=invoice.invoice_number;
   $("invoice-issue-date").value=invoice.issue_date; $("invoice-due-date").value=invoice.due_date; $("invoice-due-date").min=invoice.issue_date;
-  if(invoice.vat_rate>0){$("invoice-vat-enabled").checked=true;$("vat-rate-wrap").hidden=false;$("invoice-vat-rate").value=String(invoice.vat_rate);}
-  updateInvoiceTotals();
  }else{
   addInvoiceItem();
   $("invoice-issue-date").value=today(); $("invoice-due-date").value=today(); $("invoice-due-date").min=today();
@@ -474,12 +488,11 @@ async function openInvoiceDetail(invoiceId){
   const body=$("invoice-detail-body"), meta=document.createElement("div"); meta.className="invoice-detail-meta";
   for(const [label,value] of [["Düzenleme tarihi",formatDate(invoice.issue_date)],["Vade tarihi",formatDate(invoice.due_date)],["Durum",invoiceDisplayStatusLabel(invoice)]]){const item=document.createElement("div"),caption=document.createElement("small"),text=document.createElement("strong");caption.textContent=label;text.textContent=value;item.append(caption,text);meta.append(item);}
   const parties=document.createElement("div");parties.className="invoice-parties";parties.append(invoiceParty("Satıcı",invoice.seller),invoiceParty("Müşteri",invoice.customer));
-  body.append(parties,meta); const tableWrap=document.createElement("div"); tableWrap.className="table-wrap invoice-detail-table-wrap"; const table=document.createElement("table"); table.innerHTML="<thead><tr><th>AÇIKLAMA</th><th class=amount-cell>MİKTAR</th><th class=amount-cell>BİRİM FİYAT</th><th class=amount-cell>TOPLAM</th></tr></thead>"; const tbody=document.createElement("tbody");
-  const subtotal=invoice.subtotal_cents,vatCents=invoice.vat_cents,vatLabel=`KDV (%${invoice.vat_rate})`;
-  for(const item of invoice.items){const row=document.createElement("tr");row.append(cell(item.description),cell(String(item.quantity),"amount-cell"),cell(currency(item.unit_amount_cents),"amount-cell"),cell(currency(item.total_cents),"amount-cell"));tbody.append(row);}
+  body.append(parties,meta); const tableWrap=document.createElement("div"); tableWrap.className="table-wrap invoice-detail-table-wrap"; const table=document.createElement("table"); table.innerHTML="<thead><tr><th>AÇIKLAMA</th><th class=amount-cell>MİKTAR</th><th class=amount-cell>BİRİM FİYAT</th><th class=amount-cell>KDV</th><th class=amount-cell>TOPLAM</th></tr></thead>"; const tbody=document.createElement("tbody");
+  for(const item of invoice.items){const row=document.createElement("tr");row.append(cell(item.description),cell(String(item.quantity),"amount-cell"),cell(currency(item.unit_amount_cents),"amount-cell"),cell(`%${item.vat_rate}`,"amount-cell"),cell(currency(item.total_cents),"amount-cell"));tbody.append(row);}
   table.append(tbody);prepareCardTable(table);tableWrap.append(table);body.append(tableWrap);
-  const totals=document.createElement("div");totals.className="invoice-detail-totals";const addTotal=(label,value,emphasis=false)=>{const line=document.createElement("div");if(emphasis)line.className="invoice-grand-total";const name=document.createElement("span"),amount=document.createElement("strong");name.textContent=label;amount.textContent=currency(value);line.append(name,amount);totals.append(line);};
-  addTotal("Ara toplam",subtotal);if(vatCents)addTotal(vatLabel,vatCents);addTotal("Genel toplam",invoice.total_cents,true);addTotal("Toplam tahsilat",invoice.paid_cents);addTotal("Kalan bakiye",invoice.remaining_cents);body.append(totals);
+  const totals=document.createElement("div");totals.className="invoice-detail-totals";
+  totals.append(totalLine("Ara toplam",invoice.subtotal_cents),...vatLines(invoice.vat_breakdown),totalLine("Genel toplam",invoice.total_cents,true),totalLine("Toplam tahsilat",invoice.paid_cents),totalLine("Kalan bakiye",invoice.remaining_cents));body.append(totals);
   const historyHeading=document.createElement("h3");historyHeading.className="payment-history-heading";historyHeading.textContent="Tahsilat geçmişi";body.append(historyHeading);
   if(invoice.payments.length){const history=document.createElement("div");history.className="table-wrap payment-history-wrap";const historyTable=document.createElement("table");historyTable.innerHTML="<thead><tr><th>TAHSİLAT TARİHİ</th><th class=amount-cell>TUTAR</th><th></th></tr></thead>";const historyBody=document.createElement("tbody");for(const payment of invoice.payments){const row=document.createElement("tr");row.append(cell(formatDate(payment.payment_date)),cell(currency(payment.amount_cents),"amount-cell"));const removeCell=cell(""),removeButton=document.createElement("button");removeButton.type="button";removeButton.className="row-action delete";removeButton.textContent="Sil";removeButton.setAttribute("aria-label",`${formatDate(payment.payment_date)} tarihli tahsilatı sil`);removeButton.addEventListener("click",()=>deleteInvoicePayment(invoice,payment));removeCell.append(removeButton);row.append(removeCell);historyBody.append(row);}historyTable.append(historyBody);history.append(historyTable);body.append(history);}else{const emptyHistory=document.createElement("p");emptyHistory.className="payment-history-empty";emptyHistory.textContent="Bu faturaya henüz tahsilat girilmedi.";body.append(emptyHistory);}
   const actionWrap=document.createElement("div");actionWrap.className="invoice-detail-actions";
@@ -509,8 +522,6 @@ $("invoice-add-customer").addEventListener("click",event=>{
  event.preventDefault(); $("invoice-dialog").close(); location.hash="customers"; renderRoute();
  $("customer-add-button").focus(); openCustomerDialog();
 });
-$("invoice-vat-enabled").addEventListener("change",()=>{$("vat-rate-wrap").hidden=!$("invoice-vat-enabled").checked;updateInvoiceTotals();});
-$("invoice-vat-rate").addEventListener("change",updateInvoiceTotals);
 $("invoice-issue-date").addEventListener("change",()=>{$("invoice-due-date").min=$("invoice-issue-date").value;if($("invoice-due-date").value<$("invoice-issue-date").value)$("invoice-due-date").value=$("invoice-issue-date").value;});
 $("invoice-detail-close").addEventListener("click",()=>$("invoice-detail-dialog").close());
 for(const id of ["invoice-payment-close","invoice-payment-cancel"])$(id).addEventListener("click",()=>$("invoice-payment-dialog").close());
@@ -536,8 +547,7 @@ $("invoice-form").addEventListener("submit",async event=>{
  if(!Number.isSafeInteger(subtotal)){ $("invoice-form-error").textContent="Fatura toplamı izin verilen tutarı aşıyor.";return; }
  const issueDate=$("invoice-issue-date").value,dueDate=$("invoice-due-date").value;
  if(!issueDate||!dueDate||dueDate<issueDate){$("invoice-form-error").textContent="Vade tarihi düzenleme tarihinden önce olamaz.";return;}
- const vatRate=$("invoice-vat-enabled").checked?Number($("invoice-vat-rate").value):0;
- const payload={customer_id:Number($("invoice-customer").value),invoice_number:$("invoice-number").value.trim(),issue_date:issueDate,due_date:dueDate,items,vat_rate:vatRate};
+ const payload={customer_id:Number($("invoice-customer").value),invoice_number:$("invoice-number").value.trim(),issue_date:issueDate,due_date:dueDate,items};
  const button=$("invoice-save-button");button.disabled=true;button.textContent="Kaydediliyor…";
  const editing=editingInvoiceId;
  try{
