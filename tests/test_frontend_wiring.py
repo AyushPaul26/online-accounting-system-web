@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP_JS = (ROOT / "app.js").read_text(encoding="utf-8")
 INDEX_HTML = (ROOT / "index.html").read_text(encoding="utf-8")
+LOGIN_HTML = (ROOT / "login.html").read_text(encoding="utf-8")
+LOGIN_JS = (ROOT / "login.js").read_text(encoding="utf-8")
 STYLES_CSS = (ROOT / "styles.css").read_text(encoding="utf-8")
 
 
@@ -191,7 +193,7 @@ class FrontendWiringTests(unittest.TestCase):
         # Alanların adı yoktur; form yanlışlıkla gönderilse bile şifre URL'ye yazılamaz.
         self.assertNotIn(" name=", dialog)
         topbar = INDEX_HTML[INDEX_HTML.index('<div class="topbar-actions">'):INDEX_HTML.index("</header>")]
-        self.assertRegex(topbar, r'id="password-button" aria-label="Şifre değiştir"')
+        self.assertRegex(topbar, r'id="password-button" aria-label="Hesap güvenliği"')
 
     def test_password_change_matches_the_api_contract(self):
         source = APP_JS[APP_JS.index('$("password-form").addEventListener("submit"'):]
@@ -210,6 +212,46 @@ class FrontendWiringTests(unittest.TestCase):
                 self.assertIn(step, source)
         section = APP_JS[APP_JS.index("// Şifre değiştirme."):]
         self.assertNotRegex(section, r"localStorage|sessionStorage|console\.")
+
+    def test_every_element_id_used_by_login_js_exists_in_login_html(self):
+        used = set(re.findall(r"\$\('([A-Za-z0-9_-]+)'\)", LOGIN_JS))
+        defined = set(re.findall(r'\bid="([A-Za-z0-9_-]+)"', LOGIN_HTML))
+        self.assertTrue(used)
+        self.assertEqual(sorted(used - defined), [])
+
+    def test_recovery_screens_match_the_api_contract(self):
+        self.assertIn("url:'/api/auth/recover'", LOGIN_JS)
+        self.assertIn("body.recovery_code=recoveryCode.value;body.new_password=password.value;", LOGIN_JS)
+        self.assertIn("if(data.recovery_code)showCode(", LOGIN_JS)
+        self.assertIn('api("/api/auth/recovery-code",{method:"POST",body:JSON.stringify({current_password:current})})', APP_JS)
+        self.assertIn("me.has_recovery_code!==false", APP_JS)
+        self.assertRegex(LOGIN_HTML, r'<input id="recovery-code" type="text" autocomplete="off"[^>]* disabled>')
+        # Hata metinleri sunucudan gelir (ör. demo hesabı için farklı bir 403); istemcide sabitlenmez.
+        for source in (LOGIN_JS, APP_JS):
+            self.assertNotIn("kurtarma kodu hatalı", source)
+            self.assertNotIn("Mevcut şifre hatalı", source)
+
+    def test_recovery_code_is_kept_until_the_user_confirms_and_then_removed(self):
+        for html, prefix in ((LOGIN_HTML, "code"), (INDEX_HTML, "recovery-code")):
+            with self.subTest(prefix):
+                self.assertRegex(html, rf'<input class="code-value" id="{prefix}-value" type="text" readonly autocomplete="off"')
+                self.assertRegex(html, rf'<button[^>]* id="{"code-continue" if prefix == "code" else "recovery-code-done"}"[^>]* disabled>')
+        for source, start, clear in (
+            (LOGIN_JS, "$('code-continue').addEventListener", "codeValue.value='';"),
+            (APP_JS, '$("recovery-code-done").addEventListener', '$("recovery-code-value").value="";'),
+        ):
+            with self.subTest(start):
+                self.assertRegex(source, r"addEventListener\(['\"]beforeunload['\"],warnBeforeLeaving\)")
+                self.assertIn(clear, source[source.index(start):])
+        close = APP_JS[APP_JS.index('$("recovery-dialog").addEventListener("cancel"'):]
+        close = close[:close.index("\n});")]
+        self.assertIn("event.preventDefault();", close)
+        self.assertIn('if(!$("recovery-dialog").open)$("recovery-dialog").showModal();', close)
+
+    def test_recovery_code_is_never_stored_or_logged(self):
+        section = APP_JS[APP_JS.index("// Kurtarma kodu."):]
+        self.assertNotRegex(section, r"localStorage|sessionStorage|console\.")
+        self.assertNotRegex(LOGIN_JS, r"localStorage\.setItem|sessionStorage|console\.")
 
 
 if __name__ == "__main__":

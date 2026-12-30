@@ -2,6 +2,7 @@
 const categories = { income: ["Hizmet geliri", "Ürün satışı", "Diğer gelirler"], expense: ["Kira", "Faturalar", "Ulaşım", "Ekipman", "Personel", "Diğer giderler"] };
 const storageKey = "hesap.transactions.v1";
 const importDeclinedKey = "hesap.import-declined";
+const reminderClosedKey = "hesap.recovery-reminder-closed";
 const monthNames=["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
 const $ = (id) => document.getElementById(id);
 const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY" }).format(cents / 100);
@@ -12,7 +13,7 @@ let records = [], customers = [], invoices = [], customersLoaded = false, editin
 const themeButton = $("theme-toggle");
 $("logout-button").addEventListener("click", async () => {
  const button = $("logout-button"); button.disabled = true;
- try { await api("/api/auth/logout", { method: "POST" }); location.href = "/giris"; }
+ try { await api("/api/auth/logout", { method: "POST" }); sessionStorage.removeItem(reminderClosedKey); location.href = "/giris"; }
  catch (error) { button.disabled = false; notify(error.message); }
 });
 function setTheme(theme) {
@@ -86,9 +87,15 @@ async function loadProfile() {
  try {
   const me=await api("/api/auth/me"), name=(me.business_name||"İşletmem").trim()||"İşletmem";
   $("business-name").textContent=name; $("business-avatar").textContent=(Array.from(name)[0]||"İ").toLocaleUpperCase("tr-TR");
-  $("password-username").defaultValue=me.username; // şifre yöneticisi hesabı tanısın; reset() bu değeri silmez
+  $("password-username").defaultValue=$("recovery-username").defaultValue=me.username; // şifre yöneticisi hesabı tanısın; reset() bu değeri silmez
+  setRecoveryState(me.has_recovery_code); $("recovery-reminder").hidden=me.has_recovery_code!==false||sessionStorage.getItem(reminderClosedKey)===me.username;
  } catch (error) { $("business-name").textContent="İşletmem"; $("business-avatar").textContent="İ"; }
 }
+function setRecoveryState(hasCode) {
+ $("recovery-warning").hidden=!hasCode; $("recovery-open").textContent=hasCode?"Kodu yenile":"Kod oluştur"; $("recovery-dialog-title").textContent=hasCode?"Kurtarma kodunu yenile":"Kurtarma kodu oluştur";
+ $("recovery-section-copy").textContent=hasCode?"Şifre değiştirmek kurtarma kodunuzu geçersiz kılmaz. Şifrenizi başkasının bildiğini düşünüyorsanız kodu da yenileyin.":"Şifrenizi unutursanız hesabınıza bu kodla dönersiniz.";
+}
+$("recovery-reminder-close").addEventListener("click",()=>{ sessionStorage.setItem(reminderClosedKey,$("password-username").defaultValue); $("recovery-reminder").hidden=true; $("password-button").focus(); });
 function legacyRecords() {
  try { const saved=JSON.parse(localStorage.getItem(storageKey)); return Array.isArray(saved)?saved:[]; } catch (error) { return []; }
 }
@@ -594,7 +601,7 @@ function setPasswordVisible(toggle,visible){
  toggle.previousElementSibling.type=visible?"text":"password"; toggle.textContent=visible?"Gizle":"Göster";
  toggle.setAttribute("aria-label",`${toggle.dataset.field} ${visible?"gizle":"göster"}`);
 }
-const passwordToggles=$("password-form").querySelectorAll(".password-toggle");
+const passwordToggles=document.querySelectorAll(".password-toggle");
 passwordToggles.forEach(toggle=>toggle.addEventListener("click",()=>setPasswordVisible(toggle,toggle.previousElementSibling.type==="password")));
 function showPasswordError(message,focusId){$("password-form-error").textContent=message;$(focusId).focus();}
 $("password-button").addEventListener("click",()=>{$("password-dialog").showModal();$("password-current").focus();});
@@ -618,4 +625,47 @@ $("password-form").addEventListener("submit",async event=>{
  if(failure&&waiting){showPasswordError(failure.message,failure.status===403?"password-current":failure.status===400?"password-new":"password-save-button");return;}
  if(waiting)$("password-dialog").close();
  notify(failure?`Şifre değiştirilemedi: ${failure.message}`:result.message);
+});
+
+// Kurtarma kodu. Kod yalnızca pencerede durur; "Kodu sakladım" onayı verilmeden pencere kapanmaz.
+const warnBeforeLeaving=event=>{event.preventDefault();event.returnValue="";};
+function openRecoveryDialog(){$("recovery-dialog").showModal();$("recovery-password").focus();}
+function showRecoveryCode(code){
+ if(!$("recovery-dialog").open)$("recovery-dialog").showModal(); // beklerken kapatıldıysa: eski kod artık geçersiz, yenisi görülmeli
+ $("recovery-form").reset(); $("recovery-form").hidden=$("recovery-close-dialog").hidden=true; $("recovery-code-panel").hidden=false;
+ $("recovery-dialog-title").textContent="Kurtarma kodunuzu saklayın"; $("recovery-code-value").value=code;
+ window.addEventListener("beforeunload",warnBeforeLeaving); $("recovery-code-value").focus(); $("recovery-code-value").select();
+}
+$("recovery-open").addEventListener("click",()=>{$("password-dialog").close();openRecoveryDialog();});
+$("recovery-reminder-open").addEventListener("click",openRecoveryDialog);
+for(const id of ["recovery-close-dialog","recovery-cancel-dialog"])$(id).addEventListener("click",()=>$("recovery-dialog").close());
+function askToConfirmCode(){$("recovery-code-status").textContent="Kapatmadan önce kodu saklayıp “Kodu sakladım” kutusunu işaretleyin.";}
+$("recovery-dialog").addEventListener("cancel",event=>{if($("recovery-code-value").value){event.preventDefault();askToConfirmCode();}});
+$("recovery-dialog").addEventListener("close",()=>{
+ // Tarayıcı ikinci Esc'de cancel olayını atlayabilir; kod onaylanmadıysa pencere geri açılır.
+ if($("recovery-code-value").value){if(!$("recovery-dialog").open)$("recovery-dialog").showModal();$("recovery-code-value").focus();askToConfirmCode();return;}
+ $("recovery-form").reset(); $("recovery-form-error").textContent=""; passwordToggles.forEach(toggle=>setPasswordVisible(toggle,false));
+ $("recovery-form").hidden=$("recovery-close-dialog").hidden=false; $("recovery-code-panel").hidden=true;
+ ($("recovery-reminder").hidden?$("password-button"):$("recovery-reminder-open")).focus();
+});
+$("recovery-form").addEventListener("submit",async event=>{
+ event.preventDefault(); const button=$("recovery-save-button"),current=$("recovery-password").value; if(button.disabled)return;
+ $("recovery-form-error").textContent="";
+ if(!current){$("recovery-form-error").textContent="Mevcut şifrenizi girin.";$("recovery-password").focus();return;}
+ let result,failure; button.disabled=true; button.textContent="Oluşturuluyor…";
+ try{result=await api("/api/auth/recovery-code",{method:"POST",body:JSON.stringify({current_password:current})});}
+ catch(error){failure=error;}
+ finally{button.disabled=false;button.textContent="Kod oluştur";}
+ if(!failure){setRecoveryState(true);$("recovery-reminder").hidden=true;showRecoveryCode(result.recovery_code);return;}
+ if(!$("recovery-dialog").open){notify(`Kurtarma kodu oluşturulamadı: ${failure.message}`);return;}
+ $("recovery-form-error").textContent=failure.message; (failure.status===403||failure.status===400?$("recovery-password"):button).focus();
+});
+$("recovery-code-copy").addEventListener("click",async()=>{
+ try{await navigator.clipboard.writeText($("recovery-code-value").value);$("recovery-code-status").textContent="Kod kopyalandı.";}
+ catch(error){$("recovery-code-status").textContent="Kod kopyalanamadı. Seçili kodu elle kopyalayın veya bir yere yazın.";$("recovery-code-value").focus();$("recovery-code-value").select();}
+});
+$("recovery-code-saved").addEventListener("change",event=>{$("recovery-code-done").disabled=!event.target.checked;});
+$("recovery-code-done").addEventListener("click",()=>{
+ $("recovery-code-value").value=""; $("recovery-code-status").textContent=""; $("recovery-code-saved").checked=false; $("recovery-code-done").disabled=true;
+ window.removeEventListener("beforeunload",warnBeforeLeaving); setRecoveryState(true); $("recovery-dialog").close();
 });

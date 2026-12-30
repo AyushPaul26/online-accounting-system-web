@@ -2147,11 +2147,9 @@ dialog {
 /* ---- Giriş sayfası ---- */
 :root {
   --auth-error: #b34e42;
-  --auth-ok: #24745b;
 }
 :root[data-theme="dark"] {
   --auth-error: #f08c80;
-  --auth-ok: #6fd1ae;
 }
 body.auth-page {
   min-height: 100vh;
@@ -2226,9 +2224,6 @@ body.auth-page {
   color: var(--auth-error);
   font-size: 12px;
 }
-.auth-message.is-success {
-  color: var(--auth-ok);
-}
 .demo-note {
   margin-top: 18px;
   padding: 12px;
@@ -2263,6 +2258,106 @@ body.auth-page {
   font-weight: 600;
   cursor: pointer;
   border-radius: 0 7px 7px 0;
+}
+
+/* Kurtarma kodu: giriş sayfası ve uygulama penceresi */
+.code-note,
+.code-warning {
+  margin: 14px 0 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.code-panel label {
+  display: block;
+  margin-top: 18px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.code-panel .code-value {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 13px 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font: 600 16px Consolas, Menlo, monospace;
+  text-align: center;
+}
+.code-copy {
+  width: 100%;
+  margin-top: 10px;
+}
+.code-status {
+  min-height: 18px;
+  margin: 8px 0 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.code-panel .code-confirm {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 10px;
+  padding: 6px 0;
+}
+.code-panel .code-confirm input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--green);
+}
+.code-panel .auth-submit {
+  margin-top: 12px;
+}
+.code-panel .auth-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.recovery-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.recovery-section h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.recovery-section .field-hint {
+  line-height: 1.5;
+}
+.recovery-section .secondary,
+.recovery-reminder .secondary {
+  flex-shrink: 0;
+}
+.recovery-reminder {
+  margin: 0 0 24px;
+}
+.recovery-reminder p {
+  flex: 1;
+}
+@media (max-width: 480px) {
+  .recovery-reminder {
+    flex-wrap: wrap;
+  }
+  .recovery-reminder p {
+    flex-basis: 100%;
+  }
+  .recovery-reminder .icon-button {
+    margin-left: auto;
+  }
 }
 
 /* Dar ekranda üst çubuk tek satırda kalsın: şifre düğmesinin yalnızca simgesi, yolun yalnızca sayfa adı görünür */

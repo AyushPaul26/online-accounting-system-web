@@ -10,13 +10,26 @@
   <p class="eyebrow accent">İŞLETME ÇALIŞMA ALANI</p>
   <h1 id="auth-title">Hesabınıza giriş yapın</h1>
   <p class="subtitle" id="auth-subtitle">Gelir ve giderlerinizi yönetmek için oturum açın.</p>
-  <form id="auth-form">
-   <label for="username">Kullanıcı adı</label><input id="username" autocomplete="username" minlength="3" maxlength="40" pattern="[A-Za-z0-9_]{3,40}" title="3–40 karakter; İngilizce harf, sayı veya alt çizgi kullanın." required>
-   <label for="password">Şifre</label><div class="password-field"><input id="password" type="password" autocomplete="current-password" minlength="4" maxlength="128" aria-describedby="password-hint" required><button class="password-toggle" id="password-toggle" type="button" aria-label="Şifreyi göster" aria-pressed="false">Göster</button></div><p class="field-hint" id="password-hint" hidden>Şifre en az 8 karakter olmalı.</p>
-   <p class="auth-message" id="auth-message" role="status" aria-live="polite"></p>
-   <button class="primary auth-submit" id="auth-submit" type="submit">Giriş yap</button>
-  </form>
-  <p class="auth-switch"><span id="switch-copy">Hesabınız yok mu?</span> <button id="switch-mode" type="button">Hesap oluştur</button></p>
+  <div id="auth-entry">
+   <form id="auth-form">
+    <label for="username">Kullanıcı adı</label><input id="username" autocomplete="username" minlength="3" maxlength="40" pattern="[A-Za-z0-9_]{3,40}" title="3–40 karakter; İngilizce harf, sayı veya alt çizgi kullanın." required>
+    <div id="recovery-field" hidden><label for="recovery-code">Kurtarma kodu</label><input id="recovery-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" aria-describedby="recovery-help" required disabled><p class="field-hint" id="recovery-help">Kodunuz yoksa şifre buradan yenilenemez. Şifrenizi hatırlarsanız giriş yapıp “Hesap güvenliği” penceresinden kod oluşturun.</p></div>
+    <label for="password" id="password-label">Şifre</label><div class="password-field"><input id="password" type="password" autocomplete="current-password" minlength="4" maxlength="128" aria-describedby="password-hint" required><button class="password-toggle" type="button" data-field="Şifreyi" aria-label="Şifreyi göster">Göster</button></div><p class="field-hint" id="password-hint" hidden>Şifre en az 8 karakter olmalı.</p>
+    <div id="repeat-field" hidden><label for="password-repeat">Yeni şifre (tekrar)</label><div class="password-field"><input id="password-repeat" type="password" autocomplete="new-password" minlength="8" maxlength="128" required disabled><button class="password-toggle" type="button" data-field="Şifre tekrarını" aria-label="Şifre tekrarını göster">Göster</button></div></div>
+    <p class="auth-message" id="auth-message" role="status" aria-live="polite"></p>
+    <button class="primary auth-submit" id="auth-submit" type="submit">Giriş yap</button>
+   </form>
+   <p class="auth-switch" id="forgot-line"><button id="forgot-button" type="button">Şifremi unuttum</button></p>
+   <p class="auth-switch"><span id="switch-copy">Hesabınız yok mu?</span> <button id="switch-mode" type="button">Hesap oluştur</button></p>
+  </div>
+  <section class="code-panel" id="code-panel" aria-labelledby="auth-title" hidden>
+   <p class="code-note" id="code-note">Şifrenizi unutursanız hesabınıza dönmenin tek yolu bu koddur. Kod bir daha gösterilmez; güvenli bir yere kaydedin.</p>
+   <label for="code-value">Kurtarma kodunuz</label><input class="code-value" id="code-value" type="text" readonly autocomplete="off" spellcheck="false" aria-describedby="code-note">
+   <button class="secondary code-copy" id="code-copy" type="button">Kodu kopyala</button>
+   <p class="code-status" id="code-status" role="status"></p>
+   <label class="code-confirm"><input id="code-saved" type="checkbox" autocomplete="off"> Kodu sakladım</label>
+   <button class="primary auth-submit" id="code-continue" type="button" disabled>Uygulamaya geç</button>
+  </section>
  </main>
 </body>
 </html>
