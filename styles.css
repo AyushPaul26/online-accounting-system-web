@@ -349,6 +349,7 @@ h2 {
   margin: 13px 0 20px;
 }
 .table-wrap {
+  position: relative; /* içindeki .sr-only öğeleri sayfayı genişletmesin */
   overflow: auto;
 }
 table {
@@ -1217,9 +1218,6 @@ dialog {
   }
   .customer-tools {
     padding: 0 16px 16px;
-  }
-  .customer-table {
-    min-width: 760px;
   }
 }
 
@@ -2299,7 +2297,7 @@ body.auth-page {
   display: block;
 }
 
-/* Dar ekranda fatura tabloları: her satır bir kart */
+/* Dar ekranda fatura, işlem ve müşteri tabloları: her satır bir kart */
 @media (max-width: 720px) {
   .card-table,
   .card-table tbody {
@@ -2331,22 +2329,38 @@ body.auth-page {
     content: attr(data-label);
     content: attr(data-label) / ""; /* sütun başlığı zaten okunur, ikinci kez okunmasın */
   }
-  .invoice-table.card-table {
+  :is(.invoice-table, .transaction-table, .customer-table).card-table {
     min-width: 0;
     border-top: 1px solid var(--line);
   }
-  .invoice-table.card-table tbody tr {
+  :is(.invoice-table, .transaction-table, .customer-table).card-table tbody tr {
     display: grid;
+    gap: 12px 14px;
+    padding: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .invoice-table.card-table tbody tr {
     grid-template:
       "number status" auto
       "customer due" auto
       "total remaining" auto
       "actions actions" auto / minmax(0, 1fr) minmax(0, 1fr);
-    gap: 12px 14px;
-    padding: 16px;
-    border-bottom: 1px solid var(--line);
   }
-  .invoice-table.card-table tbody tr:last-child {
+  .transaction-table.card-table tbody tr {
+    grid-template:
+      "description description" auto
+      "type amount" auto
+      "category date" auto
+      "actions actions" auto / minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .customer-table.card-table tbody tr {
+    grid-template:
+      "name name" auto
+      "email email" auto
+      "phone added" auto
+      "actions actions" auto / minmax(0, 1fr) minmax(0, 1fr);
+  }
+  :is(.invoice-table, .transaction-table, .customer-table).card-table tbody tr:last-child {
     border-bottom: 0;
   }
   .invoice-table.card-table .invoice-overdue-row {
@@ -2355,10 +2369,10 @@ body.auth-page {
   :root[data-theme="dark"] .invoice-table.card-table .invoice-overdue-row {
     background: #261b1b;
   }
-  .invoice-table.card-table td {
+  :is(.invoice-table, .transaction-table, .customer-table).card-table td {
     text-align: left;
   }
-  .invoice-table.card-table td::before {
+  :is(.invoice-table, .transaction-table, .customer-table).card-table td::before {
     display: block;
     margin-bottom: 4px;
   }
@@ -2383,17 +2397,49 @@ body.auth-page {
   .invoice-table.card-table td:nth-child(6) {
     grid-area: status;
   }
-  .invoice-table.card-table td:nth-child(7) {
+  .transaction-table.card-table td:nth-child(1) {
+    grid-area: description;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .transaction-table.card-table td:nth-child(2) {
+    grid-area: category;
+  }
+  .transaction-table.card-table td:nth-child(3) {
+    grid-area: date;
+  }
+  .transaction-table.card-table td:nth-child(4) {
+    grid-area: type;
+  }
+  .transaction-table.card-table td:nth-child(5) {
+    grid-area: amount;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .customer-table.card-table td:nth-child(1) {
+    grid-area: name;
+    font-size: 14px;
+  }
+  .customer-table.card-table td:nth-child(2) {
+    grid-area: email;
+  }
+  .customer-table.card-table td:nth-child(3) {
+    grid-area: phone;
+  }
+  .customer-table.card-table td:nth-child(4) {
+    grid-area: added;
+  }
+  :is(.invoice-table, .transaction-table, .customer-table).card-table td:last-child {
     display: flex;
     grid-area: actions;
     gap: 10px;
   }
-  .invoice-table.card-table td:nth-child(1)::before,
   .invoice-table.card-table td:nth-child(6)::before,
-  .invoice-table.card-table td:nth-child(7)::before {
+  :is(.invoice-table, .transaction-table, .customer-table).card-table td:first-child::before,
+  :is(.invoice-table, .transaction-table, .customer-table).card-table td:last-child::before {
     content: none;
   }
-  .invoice-table.card-table .row-action {
+  :is(.invoice-table, .transaction-table, .customer-table).card-table .row-action {
     flex: 1;
     min-height: 40px;
     border: 1px solid var(--line);

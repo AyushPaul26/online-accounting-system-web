@@ -76,6 +76,7 @@ function render() {
   }
   tr.append(actions); $("rows").append(tr);
  }
+ prepareCardTable($("rows").closest("table"));
  $("empty").hidden=visible.length>0; $("empty").querySelector("h3").textContent=records.length?"Bu filtrelere uygun kayıt yok":"İlk kaydınızla başlayın"; $("empty").querySelector("p").textContent=records.length?"Aramanızı veya tarih ve tür filtrelerini değiştirin.":"Bir gelir veya gider ekleyerek işletmenizin mali hareketlerini takip etmeye başlayın."; $("empty-add").hidden=records.length>0;
 }
 async function refreshRecords() {
@@ -102,6 +103,7 @@ async function offerLegacyImport() {
  } catch (error) { notify(`Eski kayıtlar aktarılamadı: ${error.message}`); }
 }
 async function loadRecords() {
+ prepareCardTable($("rows").closest("table")); // yanıt beklenirken veya hata olursa da dar ekranda taşmasın
  try {
   records=await api("/api/transactions");
   if (records.length===0) await offerLegacyImport();
@@ -172,16 +174,17 @@ function renderCustomers() {
  $("customer-rows").replaceChildren();
  for(const customer of visible){
   const row=document.createElement("tr");
-  const name=cell(customer.name,"customer-name-cell"); name.setAttribute("data-label","Ad / Ünvan");
-  const email=cell(customer.email||"—"); email.setAttribute("data-label","E-posta");
-  const phone=cell(customer.phone||"—"); phone.setAttribute("data-label","Telefon");
-  const added=cell(formatTimestamp(customer.created_at)); added.setAttribute("data-label","Eklenme tarihi");
+  const name=cell(customer.name,"customer-name-cell");
+  const email=cell(customer.email||"—");
+  const phone=cell(customer.phone||"—");
+  const added=cell(formatTimestamp(customer.created_at));
   const actions=cell(""); actions.className="customer-actions-cell";
   for(const [label,handler] of [["Düzenle",()=>openCustomerDialog(customer)],["Sil",()=>openCustomerDeleteDialog(customer)]]){
    const button=document.createElement("button"); button.type="button"; button.textContent=label; button.className=`row-action ${label==="Sil"?"delete":""}`; button.setAttribute("aria-label",`${customer.name}: ${label}`); button.addEventListener("click",handler); actions.append(button);
   }
   row.append(name,email,phone,added,actions); $("customer-rows").append(row);
  }
+ prepareCardTable($("customer-rows").closest("table"));
  const hasMatches=visible.length>0;
  $("customer-table-wrap").hidden=!hasMatches; $("customer-empty").hidden=hasMatches;
  const noCustomers=customers.length===0;

@@ -162,6 +162,20 @@ class FrontendWiringTests(unittest.TestCase):
                 self.assertIn(f'"{role}"', helper)
         self.assertIn(".card-table td::before", STYLES_CSS)
 
+
+    def test_transaction_and_customer_tables_become_cards_on_narrow_screens(self):
+        for rows, function in (("rows", "function render()"), ("rows", "async function loadRecords()"), ("customer-rows", "function renderCustomers()")):
+            with self.subTest(function):
+                body = APP_JS[APP_JS.index(function):]
+                self.assertIn(f'prepareCardTable($("{rows}").closest("table"));', body[:body.index("\n}")])
+        mobile = STYLES_CSS[STYLES_CSS.index("/* Dar ekranda fatura, işlem ve müşteri tabloları"):]
+        for table in ("transaction-table", "customer-table"):
+            with self.subTest(table):
+                self.assertIn(f'<table class="{table}">', INDEX_HTML)
+                self.assertIn(f".{table}.card-table tbody tr {{", mobile)
+        self.assertEqual(STYLES_CSS.count("min-width: 760px"), 1)
+        self.assertRegex(STYLES_CSS, r"\.table-wrap \{\s*position: relative;")
+
     def test_payment_date_is_limited_like_the_api(self):
         self.assertIn("paymentDate.min=invoice.issue_date; paymentDate.max=today();", APP_JS)
         self.assertIn("if(paymentDate<activePaymentInvoice.issue_date)", APP_JS)
