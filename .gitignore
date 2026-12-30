@@ -25,6 +25,7 @@ venv/
 .vscode/
 .codex/
 .agents/
+CLAUDE.local.md
 .DS_Store
 Thumbs.db
 Desktop.ini
