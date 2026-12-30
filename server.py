@@ -13,6 +13,8 @@ import re
 import secrets
 import sqlite3
 import time
+import unicodedata
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
@@ -393,6 +395,8 @@ def validate_invoice(payload):
         raise ValueError("Geçerli bir müşteri seçilmelidir.")
     if not isinstance(invoice_number, str) or not invoice_number.strip() or len(invoice_number.strip()) > 50:
         raise ValueError("Fatura numarası 1–50 karakter arasında olmalıdır.")
+    if any(unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in invoice_number):
+        raise ValueError("Fatura numarası satır sonu veya kontrol karakteri içeremez.")
 
     try:
         if not isinstance(issue_date, str) or date.fromisoformat(issue_date).isoformat() != issue_date:
@@ -1691,6 +1695,15 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
     return buf.getvalue()
 
 
+def attachment_header(filename):
+    """Content-Disposition with an ASCII name plus the real UTF-8 name (RFC 6266)."""
+    filename = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "_", filename)
+    ascii_name = filename.replace("ı", "i")
+    ascii_name = "".join(c for c in unicodedata.normalize("NFKD", ascii_name) if not unicodedata.combining(c))
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]", "_", ascii_name)
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
 @app.get("/api/reports/transactions/export")
 @login_required
 def export_transactions_csv():
@@ -1837,7 +1850,7 @@ def export_invoice_pdf(invoice_id):
     return Response(
         pdf_bytes,
         mimetype="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+        headers={"Content-Disposition": attachment_header(filename)}
     )
 
 

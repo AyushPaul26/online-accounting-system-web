@@ -334,6 +334,7 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
     ]
   }
   ```
+  - `invoice_number` 1–50 karakterdir; satır sonu ve kontrol karakterleri `400` döner.
   - `vat_rate` isteğe bağlıdır (varsayılan `0`); yalnızca `0`, `1`, `10` veya `20` kabul edilir, aksi halde `400`.
   - KDV bir fatura kalemi **değildir**: sunucu `subtotal_cents` (kalemlerin toplamı), `vat_cents` ve `total_cents` (= ara toplam + KDV) alanlarını hesaplar. KDV tam kuruşa **yarım yukarı** yuvarlanır (ör. 1050 kuruşun %1'i = 11).
   - Tahsilat üst sınırı ve panodaki bekleyen alacaklar KDV dahil `total_cents` üzerinden hesaplanır.
@@ -445,5 +446,5 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 |---|---|---|---|
 | `GET` | `/api/reports/transactions/export?type=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. |
 | `GET` | `/api/reports/invoices/export` | `text/csv` (UTF-8 BOM) | Tüm fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. |
-| `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. |
+| `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
 | `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu PDF olarak indirir. |

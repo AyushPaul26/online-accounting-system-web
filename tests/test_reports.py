@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
@@ -128,6 +129,56 @@ class ReportsExportApiTestCase(unittest.TestCase):
 
         # Standart PDF dosya başlığı kontrolü
         self.assertTrue(res.data.startswith(b"%PDF-"))
+
+    def create_invoice(self, number, items=None, customer_name="Şişli Ofis Ltd.", **extra):
+        customer = self.client.post("/api/customers", json={"name": customer_name}).get_json()
+        return self.client.post("/api/invoices", json={
+            "customer_id": customer["id"], "invoice_number": number,
+            "issue_date": "2026-11-01", "due_date": "2026-11-15",
+            "items": items or [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000}], **extra,
+        })
+
+    def test_invoice_pdf_filename_is_a_safe_header(self):
+        self.login()
+        cases = {
+            "ŞB-1": ("fatura_SB-1.pdf", "fatura_ŞB-1.pdf"),
+            "ığİĞ 9": ("fatura_igIG_9.pdf", "fatura_ığİĞ 9.pdf"),
+            'A"B/C\\D': ("fatura_A_B_C_D.pdf", "fatura_A_B_C_D.pdf"),
+            "2026/11;x=1": ("fatura_2026_11_x_1.pdf", "fatura_2026_11;x=1.pdf"),
+            "请求": ("fatura___.pdf", "fatura_请求.pdf"),
+        }
+        for number, (ascii_name, full_name) in cases.items():
+            with self.subTest(number):
+                invoice = self.create_invoice(number).get_json()
+                res = self.client.get(f"/api/reports/invoices/{invoice['id']}/pdf")
+                self.assertEqual(res.status_code, 200)
+                header = res.headers["Content-Disposition"]
+                header.encode("ascii")
+                plain, encoded = header.split("; filename*=UTF-8''")
+                self.assertEqual(plain, f'attachment; filename="{ascii_name}"')
+                self.assertEqual(unquote(encoded), full_name)
+                self.assertNotIn(";", encoded)
+
+    def test_control_characters_in_invoice_number_are_rejected(self):
+        self.login()
+        for number in ("A\nB", "A\r\nX: 1", "FTR-1\n", "A\tB", "A\x00B", "A\x7fB", "A\u2028B"):
+            with self.subTest(number=number):
+                res = self.create_invoice(number)
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("kontrol karakteri", res.get_json()["error"])
+
+    def test_old_invoice_number_with_newline_can_still_be_downloaded(self):
+        self.login()
+        invoice = self.create_invoice("ESKI").get_json()
+        conn = sqlite3.connect(self.temp_db_path)
+        try:
+            conn.execute("UPDATE invoices SET invoice_number = ? WHERE id = ?", ("ESKI\r\n1", invoice["id"]))
+            conn.commit()
+        finally:
+            conn.close()
+        res = self.client.get(f"/api/reports/invoices/{invoice['id']}/pdf")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('filename="fatura_ESKI__1.pdf"', res.headers["Content-Disposition"])
 
     def test_export_summary_pdf(self):
         """Aylık mali özet için gerçek binary PDF çıktısı üretilmeli."""
