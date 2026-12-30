@@ -5,15 +5,28 @@ import sqlite3
 
 from flask import Flask
 from werkzeug.exceptions import HTTPException
+from werkzeug.routing import IntegerConverter
 
 from hesap import auth, categories, customers, invoices, pages, reports, summary, transactions
+from hesap.api_request import ApiRequest, InvalidTextError
 from hesap.config import load_secret_key
-from hesap.errors import handle_database_error, handle_http_error, handle_unexpected_error
+from hesap.db import MAX_INTEGER
+from hesap.errors import handle_database_error, handle_http_error, handle_invalid_text, handle_unexpected_error
 from hesap.security import apply_security_headers
+
+
+class RecordIdConverter(IntegerConverter):
+    """``<int:...>`` in the routes; an id that SQLite cannot hold becomes 0, which no record has."""
+
+    def to_python(self, value):
+        number = super().to_python(value)
+        return number if number <= MAX_INTEGER else 0
 
 
 def create_app(import_name):
     app = Flask(import_name, static_folder=None)
+    app.request_class = ApiRequest
+    app.url_map.converters["int"] = RecordIdConverter
     app.secret_key = load_secret_key()
     app.config.update(
         HTTPS_MODE=os.environ.get("HESAP_HTTPS", "0") == "1",
@@ -23,6 +36,7 @@ def create_app(import_name):
     )
     app.after_request(apply_security_headers)
     app.register_error_handler(sqlite3.OperationalError, handle_database_error)
+    app.register_error_handler(InvalidTextError, handle_invalid_text)
     app.register_error_handler(HTTPException, handle_http_error)
     app.register_error_handler(Exception, handle_unexpected_error)
     for module in (pages, auth, categories, transactions, customers, invoices, summary, reports):

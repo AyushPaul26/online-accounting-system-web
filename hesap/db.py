@@ -9,6 +9,8 @@ from hesap.config import ROOT
 
 
 DB_PATH = ROOT / "database" / "hesap.db"
+MAX_INTEGER = 2**63 - 1  # SQLite'ın saklayabildiği en büyük tam sayı
+MAX_SEARCH_LENGTH = 1000  # aranan alanların hepsinden uzun; SQLite 50.000 bayttan uzun LIKE kalıbında hata verir
 
 
 def search_key(text):
@@ -23,7 +25,9 @@ def search_key(text):
 
 def search_pattern(query):
     """LIKE pattern for a "contains" search; use with ESCAPE '\\'."""
-    return "%" + re.sub(r"([\\%_])", r"\\\1", search_key(query)) + "%"
+    # LIKE kalıbı U+0000'da biter ve bütün kayıtlarla eşleşirdi; çözülemeyen baytlar da U+FFFD olarak gelir.
+    key = search_key(query[:MAX_SEARCH_LENGTH]).replace("\0", "\ufffd")
+    return "%" + re.sub(r"([\\%_])", r"\\\1", key) + "%"
 
 
 @contextmanager

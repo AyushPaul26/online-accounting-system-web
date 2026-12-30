@@ -9,6 +9,10 @@ def handle_database_error(error):
     return jsonify(error="Veritabanı şu anda meşgul. Lütfen birkaç saniye sonra tekrar deneyin."), 409
 
 
+def handle_invalid_text(error):
+    return jsonify(error="Gönderilen metin geçersiz bir Unicode veya kontrol karakteri içeriyor."), 400
+
+
 API_ERROR_MESSAGES = {
     404: "İstenen adres bulunamadı.",
     405: "Bu adres için istek yöntemi desteklenmiyor.",

@@ -51,6 +51,11 @@ def recovery_code_response(status=200, **fields):
     return response
 
 
+def username_for_query(text):
+    """Username to look up; characters that SQLite does not accept become "?", which no username has."""
+    return text.strip().encode(errors="replace").decode()
+
+
 @bp.post("/api/auth/login")
 @rate_limit_auth
 def login():
@@ -64,7 +69,7 @@ def login():
     with db() as connection:
         user = connection.execute(
             "SELECT id AS user_id, username, password_hash, business_id, session_key FROM users WHERE username=?",
-            (username.strip(),),
+            (username_for_query(username),),
         ).fetchone()
     if not user or not check_password(user["password_hash"], password):
         return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
@@ -212,7 +217,7 @@ def recover_account():
     with db() as connection:
         user = connection.execute(
             "SELECT id, username, business_id, password_hash, recovery_code_hash FROM users WHERE username = ?",
-            (username.strip().encode(errors="replace").decode(),),  # SQLite'ın kabul etmediği karakterler
+            (username_for_query(username),),
         ).fetchone()
     stored_hash = user["recovery_code_hash"] if user else None
     if not check_password(stored_hash or DUMMY_HASH, normalize_recovery_code(code)) or not stored_hash:

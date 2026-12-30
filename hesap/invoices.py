@@ -7,7 +7,7 @@ import unicodedata
 from flask import Blueprint, jsonify, request, session
 
 from hesap.dates import today_local, validate_month
-from hesap.db import db, lock_for_write, search_pattern
+from hesap.db import MAX_INTEGER, db, lock_for_write, search_pattern
 from hesap.pagination import load_list, requested_page
 from hesap.security import login_required
 
@@ -176,11 +176,11 @@ def validate_invoice(payload):
     items = payload.get("items")
     vat_rate = payload.get("vat_rate", 0)
 
-    if type(customer_id) is not int or customer_id <= 0:
+    if type(customer_id) is not int or not 0 < customer_id <= MAX_INTEGER:
         raise ValueError("Geçerli bir müşteri seçilmelidir.")
     if not isinstance(invoice_number, str) or not invoice_number.strip() or len(invoice_number.strip()) > 50:
         raise ValueError("Fatura numarası 1–50 karakter arasında olmalıdır.")
-    if any(unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in invoice_number):
+    if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in invoice_number):
         raise ValueError("Fatura numarası satır sonu veya kontrol karakteri içeremez.")
 
     try:

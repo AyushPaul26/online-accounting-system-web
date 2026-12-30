@@ -145,6 +145,7 @@ online-accounting-system-web/
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
 ├── e2e/                     # Tarayıcı testleri (Playwright)
 ├── hesap/                   # Sunucu kodu (Flask Blueprint'leri)
+│   ├── api_request.py       # JSON gövdelerini okur, geçersiz karakterleri reddeder
 │   ├── app.py               # Uygulamayı kurar, Blueprint'leri ve hata yanıtlarını bağlar
 │   ├── auth.py              # Giriş, kayıt, şifre ve kurtarma kodu uçları
 │   ├── categories.py        # Gelir ve gider kategorisi uçları

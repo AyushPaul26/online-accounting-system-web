@@ -38,7 +38,7 @@ def validate_name(payload):
     name = payload.get("name")
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
         raise ValueError("Kategori adı 1–40 karakter olmalıdır.")
-    if any(unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in name):
+    if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in name):
         raise ValueError("Kategori adı satır sonu veya kontrol karakteri içeremez.")
     return name.strip()
 

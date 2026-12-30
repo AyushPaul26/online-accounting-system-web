@@ -99,6 +99,7 @@ erDiagram
   { "error": "Oturum açmanız gerekiyor." }
   ```
 - **Hata Yanıtları:** Doğrulama hatalarında `400 Bad Request`, bulunamayan kayıtlarda `404 Not Found`, çakışmalarda (aynı fatura no veya ilişkili kayıt silme engeli) `409 Conflict` ve `{"error": "Açıklayıcı Türkçe mesaj"}` döner. Veritabanı başka bir yazma işlemi nedeniyle kilitliyse de `409` döner; istek kısa süre sonra tekrarlanabilir. JSON nesnesi bekleyen uçlar başka türde (dizi, metin, sayı) veya bozuk gövdeye `400` döner. `/api/*` altındaki `404`, `405` ve `500` yanıtları da aynı JSON biçimindedir.
+- **Geçersiz Karakterler:** JSON gövdesindeki herhangi bir metin (iç içe alanlar ve alan adları dahil) eşi olmayan bir vekil karakter (`"\ud800"`) veya `\u0000` içeriyorsa istek `400` ile reddedilir ve hiçbir şey kaydedilmez. Emoji ve geçerli vekil çiftleri (`"\ud83d\ude00"`) kabul edilir. `/api/auth/*` uçları bu karakterleri kendi kurallarıyla yanıtlar: girişte bilinmeyen kullanıcıyla aynı `401`, kurtarmada hatalı kodla aynı `403`. Arama metnindeki (`q`) çözülemeyen baytlar (`%FF`) ve `%00` hata vermez, hiçbir kayıtla eşleşmez.
 - **Tarihler:** Gecikme (`is_overdue`, `overdue`) ve varsayılan dönem hesapları sunucunun saat diliminden bağımsız olarak Türkiye tarihine (`Europe/Istanbul`) göre yapılır. `created_at` alanları UTC'dir (`YYYY-MM-DD HH:MM:SS`); istemci gösterirken yerel saate çevirmelidir.
 
 ### Sayfalama
