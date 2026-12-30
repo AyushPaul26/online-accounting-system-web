@@ -34,8 +34,8 @@ BILLING = {"address": "Deneme Sokak No: 1\nAnkara", "tax_office": "Çankaya", "t
 CUSTOMER = {"name": "Yeni müşteri", "email": "yeni@example.com", "phone": "555", **BILLING}
 INVOICE = {
     "customer_id": 1, "invoice_number": "FTR-9", "issue_date": "2026-01-01", "due_date": "2026-01-31",
-    "items": [{"description": "İlk", "quantity": 1, "unit_amount_cents": 100, "vat_rate": 20},
-              {"description": "İkinci", "quantity": 2, "unit_amount_cents": 50, "vat_rate": 10}],
+    "items": [{"description": "İlk", "quantity_milli": 1000, "unit": "saat", "unit_amount_cents": 100, "vat_rate": 20},
+              {"description": "İkinci", "quantity_milli": 2000, "unit_amount_cents": 50, "vat_rate": 10}],
 }
 
 # JSON gövdesi okuyan uçlar ve geçerli birer gövde. Yeni uç buraya (veya aşağıdaki iki listeye) eklenmelidir.
@@ -374,7 +374,7 @@ class BigNumberTests(InvalidTextCase):
             ("POST", "/api/invoices/1/payments", {**payment, "category_id": TOO_BIG}),
         ]
         requests += [("POST", "/api/invoices", with_text(INVOICE, ("items", 0, field), lambda _: TOO_BIG))
-                     for field in ("quantity", "unit_amount_cents", "vat_rate")]
+                     for field in ("quantity_milli", "unit", "unit_amount_cents", "vat_rate")]
         for method, url, body in requests:
             with self.subTest(method=method, url=url, body=body):
                 self.error(self.client.open(url, method=method, json=body), 400)

@@ -76,8 +76,8 @@ class PaginationCase(unittest.TestCase):
                 (4, 1, 5, "FTR-4", "2026-11-01"), (5, 1, 1, "FTR-5", "2026-12-01"), (99, 2, 99, "FTR-99", "2026-11-01"),
             ])
             conn.execute("""
-                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents, vat_rate)
-                SELECT id, 'Hizmet', 2, 5000 + id, 20 FROM invoices
+                INSERT INTO invoice_items (invoice_id, description, quantity_milli, unit_amount_cents, vat_rate)
+                SELECT id, 'Hizmet', 2000, 5000 + id, 20 FROM invoices
             """)
             conn.execute("""
                 INSERT INTO invoice_payments (business_id, invoice_id, amount_cents, payment_date, transaction_id)

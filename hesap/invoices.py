@@ -17,10 +17,16 @@ bp = Blueprint("invoices", __name__)
 
 ALLOWED_VAT_RATES = (0, 1, 10, 20)
 MAX_INVOICE_SUBTOTAL_CENTS = 9_999_999_999_999
+# Miktar binde bir ölçeğinde tam sayıdır: 1500 = 1,5.
+MAX_QUANTITY_MILLI = 100_000_000
+# Aynı liste schema.sql, init_db.py ve app.js içinde de vardır.
+QUANTITY_UNITS = ("adet", "saat", "gün", "ay", "kg", "gram", "litre", "metre", "m²", "paket")
 
-# Fatura tutarları tek yerden hesaplanır. Aynı orandaki kalemler toplanır, KDV her oran için bir kez
+# Fatura tutarları tek yerden hesaplanır. Önce her kalem tam kuruşa yarım yukarı yuvarlanır (tam ve küsurlu
+# miktar ayrı çarpılır; büyük tutarlar bin katına çıkıp 64 biti aşmaz). Aynı orandaki kalemler toplanır, KDV her oran için bir kez
 # yarım yukarı yuvarlanır (tam sayı kuruş); döküm de toplam da bu iki parçayı kullanır.
-_SUBTOTAL_SQL = "SUM(quantity * unit_amount_cents)"
+_LINE_SQL = "(quantity_milli / 1000 * unit_amount_cents + (quantity_milli % 1000 * unit_amount_cents + 500) / 1000)"
+_SUBTOTAL_SQL = f"SUM({_LINE_SQL})"
 _VAT_SQL = f"({_SUBTOTAL_SQL} * vat_rate + 50) / 100"
 INVOICE_AMOUNTS_SQL = f"""
     COALESCE((SELECT {_SUBTOTAL_SQL} FROM invoice_items WHERE invoice_id = i.id), 0) AS subtotal_cents,
@@ -112,8 +118,8 @@ def load_invoice(connection, invoice_id, business_id):
     ).fetchone()
     if row is None:
         return None
-    items = connection.execute("""
-        SELECT id, description, quantity, unit_amount_cents, vat_rate
+    items = connection.execute(f"""
+        SELECT id, description, quantity_milli, unit, unit_amount_cents, vat_rate, {_LINE_SQL} AS total_cents
         FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC
     """, (invoice_id,)).fetchall()
     vat_groups = connection.execute(_VAT_BREAKDOWN_SELECT, (invoice_id,)).fetchall()
@@ -156,10 +162,11 @@ def as_invoice_detail(row, items, vat_groups, payments, parties):
         {
             "id": it["id"],
             "description": it["description"],
-            "quantity": it["quantity"],
+            "quantity_milli": it["quantity_milli"],
+            "unit": it["unit"],
             "unit_amount_cents": it["unit_amount_cents"],
             "vat_rate": it["vat_rate"],
-            "total_cents": it["quantity"] * it["unit_amount_cents"],
+            "total_cents": it["total_cents"],
         }
         for it in items
     ]
@@ -217,32 +224,43 @@ def validate_invoice(payload):
     if not isinstance(items, list) or len(items) == 0:
         raise ValueError("Faturada en az 1 kalem bulunmalıdır.")
 
-    cleaned_items = []
+    cleaned_items, subtotal_cents = [], 0
     for idx, item in enumerate(items, start=1):
         if not isinstance(item, dict):
             raise ValueError(f"{idx}. kalem verisi geçersiz.")
         desc = item.get("description")
-        qty = item.get("quantity", 1)
+        quantity_milli = item.get("quantity_milli", 1000)
+        unit = item.get("unit", "adet")
         unit_cents = item.get("unit_amount_cents")
         vat_rate = item.get("vat_rate")
 
         if not isinstance(desc, str) or not desc.strip() or len(desc.strip()) > 200:
             raise ValueError(f"{idx}. kalemin açıklaması 1–200 karakter olmalıdır.")
-        if type(qty) is not int or qty <= 0 or qty > 100_000:
-            raise ValueError(f"{idx}. kalemin miktarı 1 veya daha büyük bir tam sayı olmalıdır.")
+        if "quantity" in item:
+            # Önbellekteki eski arayüz böyle gönderir; yok sayılsaydı miktar 1 olarak kaydedilirdi.
+            raise ValueError("Miktar artık ondalıklı ve birimiyle gönderilir. Sayfayı yenileyip tekrar deneyin.")
+        if type(quantity_milli) is not int or not 0 < quantity_milli <= MAX_QUANTITY_MILLI:
+            raise ValueError(f"{idx}. kalemin miktarı 0,001 ile 100.000 arasında olmalıdır.")
+        if not isinstance(unit, str) or unit not in QUANTITY_UNITS:
+            raise ValueError(f"{idx}. kalemin birimi şunlardan biri olmalıdır: {', '.join(QUANTITY_UNITS)}.")
         if type(unit_cents) is not int or unit_cents <= 0 or unit_cents > 99_999_999_999:
             raise ValueError(f"{idx}. kalemin birim fiyatı pozitif kuruş tutarı olmalıdır.")
         if type(vat_rate) is not int or vat_rate not in ALLOWED_VAT_RATES:
             raise ValueError(f"{idx}. kalemin KDV oranı %0, %1, %10 veya %20 olmalıdır.")
 
+        line_cents = (quantity_milli * unit_cents + 500) // 1000
+        if not line_cents:
+            raise ValueError(f"{idx}. kalemin tutarı en az 1 kuruş olmalıdır.")
+        subtotal_cents += line_cents
         cleaned_items.append({
             "description": desc.strip(),
-            "quantity": qty,
+            "quantity_milli": quantity_milli,
+            "unit": unit,
             "unit_amount_cents": unit_cents,
             "vat_rate": vat_rate,
         })
 
-    if sum(it["quantity"] * it["unit_amount_cents"] for it in cleaned_items) > MAX_INVOICE_SUBTOTAL_CENTS:
+    if subtotal_cents > MAX_INVOICE_SUBTOTAL_CENTS:
         raise ValueError("Fatura ara toplamı izin verilen üst sınırı aşıyor.")
 
     return customer_id, invoice_number.strip(), issue_date, due_date, cleaned_items
@@ -301,10 +319,9 @@ def create_invoice():
             invoice_id = cursor.lastrowid
 
             connection.executemany("""
-                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents, vat_rate)
-                VALUES (?, ?, ?, ?, ?)
-            """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"], it["vat_rate"])
-                  for it in items])
+                INSERT INTO invoice_items (invoice_id, description, quantity_milli, unit, unit_amount_cents, vat_rate)
+                VALUES (:invoice_id, :description, :quantity_milli, :unit, :unit_amount_cents, :vat_rate)
+            """, [{**it, "invoice_id": invoice_id} for it in items])
 
             store_parties(connection, invoice_id)
             invoice = load_invoice(connection, invoice_id, business_id)
@@ -361,10 +378,9 @@ def update_invoice(invoice_id):
             # Kalemleri güncelle
             connection.execute("DELETE FROM invoice_items WHERE invoice_id = ?", (invoice_id,))
             connection.executemany("""
-                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents, vat_rate)
-                VALUES (?, ?, ?, ?, ?)
-            """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"], it["vat_rate"])
-                  for it in items])
+                INSERT INTO invoice_items (invoice_id, description, quantity_milli, unit, unit_amount_cents, vat_rate)
+                VALUES (:invoice_id, :description, :quantity_milli, :unit, :unit_amount_cents, :vat_rate)
+            """, [{**it, "invoice_id": invoice_id} for it in items])
 
             store_parties(connection, invoice_id)
             invoice = load_invoice(connection, invoice_id, business_id)

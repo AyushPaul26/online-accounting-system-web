@@ -60,8 +60,8 @@ class InvoiceFilterTests(unittest.TestCase):
                 (9, 2, 9, "FTR-999", "2026-10-01", "2026-10-31", "unpaid"),
             ])
             conn.execute("""
-                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents, vat_rate)
-                SELECT id, 'Hizmet', 1, 10000 + id, 20 FROM invoices
+                INSERT INTO invoice_items (invoice_id, description, quantity_milli, unit_amount_cents, vat_rate)
+                SELECT id, 'Hizmet', 1000, 10000 + id, 20 FROM invoices
             """)
             conn.execute("""
                 INSERT INTO invoice_payments (business_id, invoice_id, amount_cents, payment_date)

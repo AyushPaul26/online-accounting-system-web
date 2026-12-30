@@ -2,7 +2,6 @@
 gecikmiş filtresi, /api/auth/me ve gizli anahtar yükleme."""
 
 import os
-import re
 import sqlite3
 import sys
 import tempfile
@@ -16,6 +15,7 @@ sys.path.insert(0, str(ROOT_DIR))
 import server
 from database.init_db import hash_password, migrate_schema
 from tests.helpers import sign_in
+from tests.test_line_vat import old_schema
 
 SCHEMA_PATH = ROOT_DIR / "database" / "schema.sql"
 
@@ -64,7 +64,7 @@ class BaseCase(unittest.TestCase):
             "invoice_number": number,
             "issue_date": (issue or today).isoformat(),
             "due_date": (due or today + timedelta(days=30)).isoformat(),
-            "items": [{"description": "Hizmet", "quantity": qty, "unit_amount_cents": unit, "vat_rate": vat_rate}],
+            "items": [{"description": "Hizmet", "quantity_milli": qty * 1000, "unit_amount_cents": unit, "vat_rate": vat_rate}],
         }
         return self.client.post("/api/invoices", json=payload)
 
@@ -109,7 +109,7 @@ class VatTests(BaseCase):
         payload = {
             "customer_id": self.customer_id, "invoice_number": "FTR-1",
             "issue_date": invoice["issue_date"], "due_date": invoice["due_date"],
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 20}],
+            "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 20}],
         }
         res = self.client.put(f"/api/invoices/{invoice['id']}", json=payload)
         self.assertEqual(res.status_code, 200)
@@ -135,7 +135,7 @@ class VatTests(BaseCase):
 class LegacyMigrationTests(unittest.TestCase):
     def _legacy_db(self):
         """Eski şema: vat_rate yok, KDV ayrı bir kalem."""
-        schema = re.sub(r",( --.*)?\n +vat_rate .*\n", "\n", SCHEMA_PATH.read_text(encoding="utf-8"))
+        schema = old_schema(1)
         self.assertNotIn("vat_rate", schema)
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
@@ -172,7 +172,7 @@ class LegacyMigrationTests(unittest.TestCase):
         self.assertEqual(descriptions, ["Hizmet"])
         # Eski toplam 24.000 = yeni (20.000 + %20 KDV)
         subtotal = conn.execute(
-            "SELECT SUM(quantity * unit_amount_cents) FROM invoice_items WHERE invoice_id = ?",
+            "SELECT SUM(quantity_milli * unit_amount_cents) / 1000 FROM invoice_items WHERE invoice_id = ?",
             (self.legacy_ok,)).fetchone()[0]
         self.assertEqual(subtotal + (subtotal * 20 + 50) // 100, 24000)
 

@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS invoice_items (
     id INTEGER PRIMARY KEY,
     invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
     description TEXT NOT NULL CHECK (length(trim(description)) > 0),
-    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    quantity_milli INTEGER NOT NULL DEFAULT 1000 CHECK (quantity_milli > 0), -- binde bir: 1500 = 1,5
+    unit TEXT NOT NULL DEFAULT 'adet' CHECK (unit IN ('adet', 'saat', 'gün', 'ay', 'kg', 'gram', 'litre', 'metre', 'm²', 'paket')),
     unit_amount_cents INTEGER NOT NULL CHECK (unit_amount_cents > 0), -- KDV hariç
     vat_rate INTEGER NOT NULL DEFAULT 0 CHECK (vat_rate IN (0, 1, 10, 20)) -- KDV yüzdesi
 );

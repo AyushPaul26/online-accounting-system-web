@@ -1320,7 +1320,7 @@ dialog {
 }
 .invoice-item-row {
   display: grid;
-  grid-template-columns: minmax(80px, 0.7fr) minmax(120px, 1fr) minmax(80px, 0.7fr) minmax(140px, 1.2fr) 34px;
+  grid-template-columns: minmax(78px, 0.8fr) minmax(78px, 0.8fr) minmax(110px, 1fr) minmax(72px, 0.7fr) minmax(120px, 1.2fr) 34px;
   align-items: end;
   gap: 10px;
   padding: 12px;
@@ -1497,8 +1497,8 @@ dialog {
   .invoice-item-row label:nth-child(3) {
     grid-column: 2/-1;
   }
-  .invoice-item-row label:nth-child(4) {
-    grid-column: 1/-1;
+  .invoice-item-row label:nth-child(5) {
+    grid-column: 2/-1;
   }
   .invoice-item-sum {
     grid-column: 1/3;

@@ -78,6 +78,8 @@ Açılışta `hesap.db` otomatik olarak güncellenir (`database/init_db.py` içi
 
 KDV oranı artık fatura yerine kaleme aittir (`invoice_items.vat_rate`). Faturanın eski oranı bütün kalemlerine kopyalanır ve `invoices.vat_rate` sütunu kaldırılır; mevcut faturaların tutarları ve durumları değişmez. Güncelleme tek işlemde yapılır: yarıda kesilirse dosya eski halinde kalır ve sonraki açılışta yeniden denenir. Güncellenen dosyayı uygulamanın eski bir sürümüyle açmayın; eski sürüm kalemlerin oranını görmez ve faturaları KDV'siz gösterir.
 
+Kalem miktarı binde bir ölçeğinde tam sayı olarak saklanır (`invoice_items.quantity_milli`, 1500 = 1,5) ve her kalemin birimi vardır (`unit`). Eski kalemlerin miktarı aynı kalır, birimi "adet" olur; fatura tutarları değişmez.
+
 Adres ve vergi bilgisi alanları eski veritabanlarına boş olarak eklenir. Bu sürümden önce kesilmiş faturalar, düzenlenmedikçe işletmenin ve müşterinin güncel bilgilerini gösterir.
 
 ## Otomatik Testler
@@ -221,7 +223,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `DELETE` | `/api/customers/<id>` | Müşteri kaydını siler |
 | `GET` | `/api/invoices` | Faturaları listeler; arama (`?q=`), müşteri, durum (`overdue` dahil), ay ve vade aralığına (`due_from`, `due_to`) göre filtreler, sayfalanabilir (`limit`, `page`) |
 | `GET` | `/api/invoices/<id>` | Fatura detayını, kalemlerini, orana göre KDV dökümünü (`vat_breakdown`), tahsilatlarını ve saklanan işletme/müşteri bilgilerini döner |
-| `POST` | `/api/invoices` | Fatura ve satır kalemlerini oluşturur; her kalemde `vat_rate` (0, 1, 10 veya 20) zorunludur |
+| `POST` | `/api/invoices` | Fatura ve satır kalemlerini oluşturur; her kalemde `vat_rate` (0, 1, 10 veya 20) zorunludur, miktar `quantity_milli` (1500 = 1,5) ve `unit` ile verilir |
 | `PUT` | `/api/invoices/<id>` | Fatura ve kalemlerini günceller |
 | `POST` | `/api/invoices/<id>/cancel` | Faturayı iptal durumuna alır |
 | `DELETE` | `/api/invoices/<id>` | Tahsilatsız faturayı siler |

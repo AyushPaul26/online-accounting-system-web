@@ -144,7 +144,7 @@ class LineVatTests(BrowserTestCase):
 
     def test_editing_keeps_the_saved_rates(self):
         self.add_invoice(self.customer, items=[
-            {"description": f"Kalem {rate}", "quantity": 1, "unit_amount_cents": 10_000, "vat_rate": rate}
+            {"description": f"Kalem {rate}", "quantity_milli": 1000, "unit_amount_cents": 10_000, "vat_rate": rate}
             for rate in (20, 0, 1, 10)])
         self.open_page("invoices")
         self.row_button(self.row("invoices", "FTR-1"), "Detay").click()
@@ -160,11 +160,37 @@ class LineVatTests(BrowserTestCase):
         self.expect_toast("Fatura güncellendi.")
         self.expect_detail((0, 1, 10), *lines)
 
+    def test_decimal_quantity_and_unit(self):
+        self.open_new_invoice()
+        self.fill_item(1, "100")
+        item = self.item(1)
+        expect(item.get_by_role("combobox", name="Birim", exact=True)).to_have_value("adet")
+        item.get_by_role("combobox", name="Birim", exact=True).select_option("saat")
+        for text, amount in (("1,5", "₺150,00"), ("1.5", "₺150,00"), ("0,001", "₺0,10"), ("1,2345", "₺0,00"), ("x", "₺0,00")):
+            with self.subTest(text):
+                item.get_by_label("Miktar").fill(text)
+                expect(item.locator(".invoice-item-sum strong")).to_have_text(amount)
+        self.form.get_by_role("button", name="Faturayı kaydet").click()
+        expect(self.form).to_be_visible()  # geçersiz miktar kaydedilmez
+        item.get_by_label("Miktar").fill("1,5")
+        self.fill_item(2, "3.33")  # 3,33 × 1,5 = 4,995 → 5,00
+        self.item(2).get_by_label("Miktar").fill("1.500")
+        lines = (("Ara toplam", "₺155,00"), ("Genel toplam", "₺155,00"))
+        self.expect_totals(*lines)
+        self.form.get_by_role("button", name="Faturayı kaydet").click()
+        self.expect_toast("Fatura oluşturuldu.")
+        self.expect_detail((0, 0), *lines)
+        quantities = self.detail.locator(".invoice-detail-table-wrap tbody td:nth-child(2)")
+        expect(quantities).to_have_text(["1,5 saat", "1,5 adet"])
+        self.detail.get_by_role("button", name="Düzenle").click()
+        expect(self.item(1).get_by_label("Miktar")).to_have_value("1,5")
+        expect(self.item(1).get_by_role("combobox", name="Birim", exact=True)).to_have_value("saat")
+
     def test_largest_amounts_fit_every_width(self):
         self.add_invoice(self.customer, items=[
-            {"description": "K" * 200, "quantity": 99, "unit_amount_cents": 99_999_999_999, "vat_rate": 20},
-            {"description": "Danışmanlık", "quantity": 100_000, "unit_amount_cents": 900, "vat_rate": 10},
-            {"description": "Eğitim", "quantity": 1, "unit_amount_cents": 1_000_000, "vat_rate": 1}])
+            {"description": "K" * 200, "quantity_milli": 99_000, "unit_amount_cents": 99_999_999_999, "vat_rate": 20},
+            {"description": "Danışmanlık", "quantity_milli": 99_999_999, "unit": "paket", "unit_amount_cents": 900, "vat_rate": 10},
+            {"description": "Eğitim", "quantity_milli": 1000, "unit_amount_cents": 1_000_000, "vat_rate": 1}])
         self.open_page("invoices")
         self.row_button(self.row("invoices", "FTR-1"), "Detay").click()
         self.expect_fits("#invoice-detail-dialog")

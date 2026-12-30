@@ -123,7 +123,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         self.client.post("/api/invoices", json={
             "customer_id": cust_id, "invoice_number": "FTR-EXCEL-01",
             "issue_date": "2026-11-01", "due_date": "2026-11-25",
-            "items": [{"description": "Sunucu Kurulumu", "quantity": 1, "unit_amount_cents": 1200000, "vat_rate": 0}]
+            "items": [{"description": "Sunucu Kurulumu", "quantity_milli": 1000, "unit_amount_cents": 1200000, "vat_rate": 0}]
         })
 
         res = self.client.get("/api/reports/invoices/export")
@@ -146,8 +146,8 @@ class ReportsExportApiTestCase(unittest.TestCase):
             "customer_id": cust_id, "invoice_number": "FTR-PDF-99",
             "issue_date": "2026-11-01", "due_date": "2026-11-15",
             "items": [
-                {"description": "ERP Entegrasyonu", "quantity": 1, "unit_amount_cents": 3500000, "vat_rate": 0},
-                {"description": "Kullanıcı Eğitimi", "quantity": 3, "unit_amount_cents": 500000, "vat_rate": 0}
+                {"description": "ERP Entegrasyonu", "quantity_milli": 1000, "unit_amount_cents": 3500000, "vat_rate": 0},
+                {"description": "Kullanıcı Eğitimi", "quantity_milli": 3000, "unit_amount_cents": 500000, "vat_rate": 0}
             ]
         })
         inv_id = inv_res.get_json()["id"]
@@ -170,7 +170,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         return self.client.post("/api/invoices", json={
             "customer_id": customer["id"], "invoice_number": number,
             "issue_date": "2026-11-01", "due_date": "2026-11-15",
-            "items": items or [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 0}],
+            "items": items or [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 0}],
         })
 
     def test_invoice_pdf_filename_is_a_safe_header(self):
@@ -239,7 +239,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
     def test_invoice_pdf_keeps_turkish_letters(self):
         self.login()
         invoice = self.create_invoice(
-            "ŞĞİ-9", [{"description": "Şişli ofis ığdır çözümü", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 20}],
+            "ŞĞİ-9", [{"description": "Şişli ofis ığdır çözümü", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 20}],
             customer_name="Ağrı Çiğ Köfte İşletmesi").get_json()
         data, drawn = self.render_pdf(f"/api/reports/invoices/{invoice['id']}/pdf")
         texts = drawn.on_page(1)
@@ -270,7 +270,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
 
     def test_long_invoice_pdf_continues_on_new_pages(self):
         self.login()
-        items = [{"description": f"Kalem {i}", "quantity": 1, "unit_amount_cents": 10000 + i, "vat_rate": 20}
+        items = [{"description": f"Kalem {i}", "quantity_milli": 1000, "unit_amount_cents": 10000 + i, "vat_rate": 20}
                  for i in range(1, 61)]
         invoice = self.create_invoice("FTR-60", items).get_json()
         _, drawn = self.render_pdf(f"/api/reports/invoices/{invoice['id']}/pdf")
@@ -301,7 +301,8 @@ class ReportsExportApiTestCase(unittest.TestCase):
             "vat_cents": 2_000_000_000_000, "total_cents": 11_999_999_999_999, "paid_cents": 0,
             "remaining_cents": 11_999_999_999_999,
         }
-        item = {"description": "Hizmet", "quantity": 100_000, "unit_amount_cents": 99_999_999, "vat_rate": 20}
+        item = {"description": "Hizmet", "quantity_milli": 100_000_000, "unit": "paket",
+                "unit_amount_cents": 99_999_999, "vat_rate": 20, "total_cents": 9_999_999_900_000}
         for count in range(1, 75):
             with self.subTest(count=count), mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
                 server.generate_invoice_pdf({**invoice, "items": [item] * count})
@@ -320,7 +321,8 @@ class ReportsExportApiTestCase(unittest.TestCase):
             "vat_breakdown": [{"vat_rate": 20, "subtotal_cents": 246900, "vat_cents": 49380}],
             "vat_cents": 49380, "total_cents": 296280, "paid_cents": 100000, "remaining_cents": 196280,
         }
-        item = {"description": "Hizmet", "quantity": 2, "unit_amount_cents": 123450, "vat_rate": 20}
+        item = {"description": "Hizmet", "quantity_milli": 2000, "unit": "adet", "unit_amount_cents": 123450, "vat_rate": 20,
+                "total_cents": 246900}
         with mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
             server.generate_invoice_pdf({**invoice, "items": [item]})
         amounts = [t[4] for t in RecordingCanvas.last.texts if t[4].endswith(" TL")]
@@ -329,9 +331,10 @@ class ReportsExportApiTestCase(unittest.TestCase):
         ]))
 
     def draw_mixed_invoice(self, items):
-        """PDF of an invoice made through the API; ``items`` are (description, quantity, cents, VAT rate)."""
+        """PDF of an invoice made through the API; ``items`` are (description, whole quantity, cents, VAT rate)."""
         self.login()
-        keys = ("description", "quantity", "unit_amount_cents", "vat_rate")
+        keys = ("description", "quantity_milli", "unit_amount_cents", "vat_rate")
+        items = [(text, quantity * 1000, cents, rate) for text, quantity, cents, rate in items]
         number = f"FTR-{len(self.client.get('/api/invoices').get_json())}"
         response = self.create_invoice(number, [dict(zip(keys, item, strict=True)) for item in items])
         self.assertEqual(response.status_code, 201, response.get_json())
@@ -365,6 +368,22 @@ class ReportsExportApiTestCase(unittest.TestCase):
                 _, drawn = self.draw_mixed_invoice([(text, 99, 99_999_999_999, 20), (text, 1, 99, 1)])
                 self.assertIn("999.999.999,99 TL", [t[4] for t in drawn.texts])
 
+    def test_quantity_column_shows_the_unit(self):
+        self.login()
+        items = [{"description": text, "quantity_milli": milli, "unit": unit, "unit_amount_cents": 99_999_999, "vat_rate": 20}
+                 for text, milli, unit in (("Danışmanlık", 1500, "saat"), ("W" * 200, 99_999_999, "paket"),
+                                           ("Ğ" * 200, 1, "gram"), ("Boya", 2750, "m²"), ("Kira", 12_000, "ay"))]
+        for number, item in enumerate(items):
+            with self.subTest(item["unit"]):
+                response = self.create_invoice(f"FTR-{number}", [item])
+                self.assertEqual(response.status_code, 201, response.get_json())
+                _, drawn = self.render_pdf(f"/api/reports/invoices/{response.get_json()['id']}/pdf")
+                self.assert_clean_layout(drawn)
+                quantity = ("1,5 saat", "99999,999 paket", "0,001 gram", "2,75 m²", "12 ay")[number]
+                texts = [t[4] for t in drawn.texts]
+                self.assertIn(quantity, texts)
+                self.assertIn(server.fmt_tl(response.get_json()["items"][0]["total_cents"]), texts)
+
     def test_totals_with_every_rate_stay_together(self):
         for count in range(1, 60):
             with self.subTest(count):
@@ -380,7 +399,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         self.login()
         sentence = "İstanbul Beyoğlu şubesi için yıllık bakım, güncelleme ve çağrı desteği hizmeti (üçüncü dönem)"
         solid = "Ğ" * 200
-        items = [{"description": text, "quantity": 100_000, "unit_amount_cents": 10_000_000, "vat_rate": 20}
+        items = [{"description": text, "quantity_milli": 100_000_000, "unit_amount_cents": 10_000_000, "vat_rate": 20}
                  for text in (sentence, solid)]
         customer = "Müşteri Ünvanı Uzun Şirketler Grubu Sanayi ve Ticaret Anonim Şirketi İstanbul Avrupa Şubesi"
         invoice = self.create_invoice("Ş" * 50, items, customer_name=customer).get_json()
@@ -418,7 +437,8 @@ class ReportsExportApiTestCase(unittest.TestCase):
             "issue_date": "2026-11-01", "due_date": "2026-11-15", "status": "partially_paid",
             "vat_breakdown": [{"vat_rate": 20, "subtotal_cents": 100, "vat_cents": 20}],
             "subtotal_cents": 100, "vat_cents": 20, "total_cents": 120, "paid_cents": 50, "remaining_cents": 70,
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 100, "vat_rate": 20}] * items,
+            "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit": "adet", "unit_amount_cents": 100, "vat_rate": 20,
+                       "total_cents": 100}] * items,
         }
         with mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
             server.generate_invoice_pdf(invoice)
@@ -531,7 +551,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         self.client.post("/api/invoices", json={
             "customer_id": cust["id"], "invoice_number": "FTR-OZET-1",
             "issue_date": "2026-01-05", "due_date": "2026-01-20",
-            "items": [{"description": "Tasarım", "quantity": 2, "unit_amount_cents": 150000, "vat_rate": 0}],
+            "items": [{"description": "Tasarım", "quantity_milli": 2000, "unit_amount_cents": 150000, "vat_rate": 0}],
         })
         self.client.post("/api/transactions", json={
             "type": "expense", "cents": 250000, "date": "2026-11-05",

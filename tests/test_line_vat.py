@@ -31,14 +31,14 @@ AMOUNTS = ("subtotal_cents", "vat_cents", "total_cents")
 
 
 def line(cents, vat_rate, quantity=1, description="Hizmet"):
-    return {"description": description, "quantity": quantity, "unit_amount_cents": cents, "vat_rate": vat_rate}
+    return {"description": description, "quantity_milli": quantity * 1000, "unit_amount_cents": cents, "vat_rate": vat_rate}
 
 
 def expected_breakdown(items):
     """Onaylanan kural, uygulamadan bağımsız: önce orana göre topla, sonra bir kez yarım yukarı yuvarla."""
     groups = {}
     for item in items:
-        groups[item["vat_rate"]] = groups.get(item["vat_rate"], 0) + item["quantity"] * item["unit_amount_cents"]
+        groups[item["vat_rate"]] = groups.get(item["vat_rate"], 0) + item["quantity_milli"] // 1000 * item["unit_amount_cents"]
     result = []
     for rate, subtotal in sorted(groups.items()):
         vat, rest = divmod(subtotal * rate, 100)
@@ -137,7 +137,7 @@ class AmountTests(LineVatCase):
     def test_largest_amounts(self):
         # 9.999.999.999.999 = 99.999 × 99.999.999 + 100.099.998; tek kalemde tam sayı olarak bölünmez
         big, rest = line(99_999_999, 20, 99_999), line(100_099_998, 20)
-        self.assertEqual(big["quantity"] * big["unit_amount_cents"] + rest["unit_amount_cents"], MAX_SUBTOTAL)
+        self.assertEqual(big["quantity_milli"] // 1000 * big["unit_amount_cents"] + rest["unit_amount_cents"], MAX_SUBTOTAL)
         self.assert_amounts(self.create(big, rest, number="A"), MAX_SUBTOTAL, 2_000_000_000_000)
         invoice = self.create(big, {**rest, "vat_rate": 10}, number="B")
         self.assertEqual(invoice["vat_breakdown"], expected_breakdown([big, {**rest, "vat_rate": 10}]))
@@ -255,8 +255,11 @@ def old_schema(version):
         return shorter
 
     rate_line = "    vat_rate INTEGER NOT NULL DEFAULT 0 CHECK (vat_rate IN (0, 1, 10, 20)),\n"
-    schema = without(SCHEMA, r",( --.*)?\n +vat_rate .*\n", "\n")  # son sütun: önceki satırın virgülü de gider
-    if version >= 2:
+    schema = without(SCHEMA, r"^ +quantity_milli .*\n", "    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),\n")
+    schema = without(schema, r"^ +unit TEXT .*\n")
+    if version < 7:
+        schema = without(schema, r",( --.*)?\n +vat_rate .*\n", "\n")  # son sütun: önceki satırın virgülü de gider
+    if 2 <= version < 7:
         status = "        CHECK (status IN ('unpaid', 'partially_paid', 'paid', 'cancelled')),\n"
         assert status in schema
         schema = schema.replace(status, status + rate_line)
@@ -285,7 +288,7 @@ class FailingConnection(sqlite3.Connection):
 
 
 class MigrationTests(unittest.TestCase):
-    VERSIONS = (1, 2, 3, 4, 5, 6)
+    VERSIONS = (1, 2, 3, 4, 5, 6, 7)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -315,9 +318,9 @@ class MigrationTests(unittest.TestCase):
                     rate = 0
                 columns = {"id": number, "business_id": 1, "customer_id": 1, "invoice_number": f"FTR-{number}",
                            "issue_date": "2026-01-01", "due_date": "2026-01-31"}
-                if version >= 2:
+                if 2 <= version < 7:
                     columns["vat_rate"] = rate
-                elif vat:  # v1: KDV ayrı bir kalemdi
+                elif version == 1 and vat:  # v1: KDV ayrı bir kalemdi
                     items.append((f"KDV (%{rate})", 1, vat))
                 if version >= 2 and number % 10 == 0:
                     # Kullanıcının yazdığı ve tutarı tutan satır: eski adım yeniden çalışırsa silinirdi.
@@ -332,6 +335,8 @@ class MigrationTests(unittest.TestCase):
                                    f"VALUES ({', '.join('?' * len(columns))})", tuple(columns.values()))
                 connection.executemany("INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents) "
                                        "VALUES (?, ?, ?, ?)", [(number, *item) for item in items])
+                if version >= 7:
+                    connection.execute("UPDATE invoice_items SET vat_rate = ? WHERE invoice_id = ?", (rate, number))
                 if paid:
                     connection.execute("INSERT INTO invoice_payments (business_id, invoice_id, amount_cents, payment_date) "
                                        "VALUES (1, ?, ?, '2026-01-02')", (number, paid))
@@ -339,7 +344,8 @@ class MigrationTests(unittest.TestCase):
                     "subtotal_cents": subtotal, "vat_cents": vat, "total_cents": total, "paid_cents": paid,
                     "remaining_cents": total - paid, "status": columns["status"]}
                 expected[number]["items"] = [
-                    (*item, rate) for item in items if version >= 2 or not item[0].startswith("KDV")]
+                    (description, quantity, "adet", cents, rate) for description, quantity, cents in items
+                    if version >= 2 or not description.startswith("KDV")]
             connection.commit()
         return path, expected
 
@@ -364,8 +370,8 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(listed.keys(), expected.keys())
                 for invoice_id, amounts in expected.items():
                     detail = client.get(f"/api/invoices/{invoice_id}").get_json()
-                    items = [(item["description"], item["quantity"], item["unit_amount_cents"], item["vat_rate"])
-                             for item in detail["items"]]
+                    items = [(item["description"], item["quantity_milli"] / 1000, item["unit"], item["unit_amount_cents"],
+                              item["vat_rate"]) for item in detail["items"]]
                     self.assertEqual({key: listed[invoice_id][key] for key in amounts if key != "items"},
                                      {key: value for key, value in amounts.items() if key != "items"}, invoice_id)
                     self.assertEqual(items, amounts["items"])
@@ -395,7 +401,7 @@ class MigrationTests(unittest.TestCase):
 
     def test_init_script_gives_the_same_records(self):
         """``init_db.py`` ve demo scripti eski dosyada önce ``schema.sql`` dosyasını çalıştırır."""
-        query = "SELECT invoice_id, description, quantity, unit_amount_cents, vat_rate FROM invoice_items ORDER BY id"
+        query = "SELECT invoice_id, description, quantity_milli, unit, unit_amount_cents, vat_rate FROM invoice_items ORDER BY id"
         for version in self.VERSIONS:
             with self.subTest(version=version):
                 items = []
@@ -409,7 +415,7 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(*items)
 
     def test_interrupted_migration_changes_nothing_and_can_be_repeated(self):
-        for version in (1, 2, 6):
+        for version in (1, 2, 6, 7):
             # Oturum anahtarları rastgeledir; kullanıcısız veritabanı her seferinde aynı sonucu verir.
             path, _ = self.make_database(version, invoices=12, with_user=False)
             before = self.dump(path)

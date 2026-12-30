@@ -54,7 +54,7 @@ class TurkeyDateTests(unittest.TestCase):
         res = self.client.post("/api/invoices", json={
             "customer_id": customer_id, "invoice_number": "FTR-1",
             "issue_date": "2026-03-01", "due_date": "2026-03-31",
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 0}],
+            "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 0}],
         })
         self.invoice_url = f"/api/invoices/{res.get_json()['id']}"
 

@@ -151,11 +151,33 @@ def _move_vat_rates_to_items(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE invoices DROP COLUMN vat_rate")
 
 
+def _scale_quantities(connection: sqlite3.Connection) -> None:
+    """Store quantities in thousandths, so 1.5 hours fits in an integer, and add the unit of each line."""
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(invoice_items)")}
+    if not columns:
+        return
+    if "unit" not in columns:
+        connection.execute(
+            "ALTER TABLE invoice_items ADD COLUMN unit TEXT NOT NULL DEFAULT 'adet' "
+            "CHECK (unit IN ('adet', 'saat', 'gün', 'ay', 'kg', 'gram', 'litre', 'metre', 'm²', 'paket'))"
+        )
+    if "quantity" in columns:
+        # Yeni ad, ölçeği bilmeyen eski sürümün 1500 değerini 1500 adet diye okumasını önler.
+        connection.execute(
+            "ALTER TABLE invoice_items ADD COLUMN quantity_milli INTEGER NOT NULL DEFAULT 1000 CHECK (quantity_milli > 0)"
+        )
+        connection.execute("UPDATE invoice_items SET quantity_milli = quantity * 1000")
+        connection.execute("ALTER TABLE invoice_items DROP COLUMN quantity")
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
 
     Everything happens in one transaction that the caller commits; after an
     error or a crash the file is as it was before.
+
+    v8: ``invoice_items.quantity_milli`` (thousandths) replaces ``quantity``, and
+    ``unit`` is added. Old lines become "adet"; no amount changes.
 
     v7: ``invoice_items.vat_rate`` replaces ``invoices.vat_rate``. Every line
     gets the rate of its invoice, so invoice totals never change.
@@ -183,6 +205,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
         _add_invoice_item_index(connection)
         _add_billing_details(connection)
         _move_vat_rates_to_items(connection)
+        _scale_quantities(connection)  # önceki adımlar eski quantity sütununu okur
     except BaseException:
         if owns_transaction:
             connection.rollback()

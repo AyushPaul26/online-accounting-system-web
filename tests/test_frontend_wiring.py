@@ -1,7 +1,10 @@
 """Arayüz (app.js / index.html) ile backend API'sinin birbirine bağlı olduğunu doğrular."""
+import json
 import re
 import unittest
 from pathlib import Path
+
+from hesap.invoices import QUANTITY_UNITS
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_JS = (ROOT / "app.js").read_text(encoding="utf-8")
@@ -299,11 +302,15 @@ class FrontendWiringTests(unittest.TestCase):
 
     def test_vat_rate_belongs_to_the_invoice_line(self):
         self.assertIn("const vatRates = [0, 1, 10, 20];", APP_JS)
-        self.assertRegex(APP_JS, r"result\.push\(\{description,quantity:[^}]*,vat_rate:Number\(")
+        self.assertRegex(APP_JS, r"result\.push\(\{description,quantity_milli:[^}]*,vat_rate:Number\(")
         payload = re.search(r"const payload=\{customer_id:(.+?)\};", APP_JS).group(1)
         self.assertNotIn("vat_rate", payload)  # sunucu fatura düzeyindeki oranı reddeder
         self.assertNotIn("invoice.vat_rate", APP_JS)
         self.assertIn("vatLines(invoice.vat_breakdown)", APP_JS)
+
+    def test_quantity_units_match_the_api(self):
+        units = re.search(r"const quantityUnits = (\[[^\]]+\]);", APP_JS).group(1)
+        self.assertEqual(tuple(json.loads(units)), QUANTITY_UNITS)
 
     def test_live_vat_uses_whole_cents(self):
         source = APP_JS[APP_JS.index("function invoiceItemAmounts("):APP_JS.index("async function openInvoiceDialog(")]

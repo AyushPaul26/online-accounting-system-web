@@ -102,7 +102,7 @@ class ConcurrentWriteTests(DatabaseCase):
         return {
             "customer_id": self.customer_id, "invoice_number": number,
             "issue_date": "2026-11-01", "due_date": "2026-11-30",
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": cents, "vat_rate": 0}],
+            "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": cents, "vat_rate": 0}],
         }
 
     def make_invoice(self, number="FTR-1"):

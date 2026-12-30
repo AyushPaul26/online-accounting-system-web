@@ -73,8 +73,8 @@ class InvoiceApiTestCase(unittest.TestCase):
             "issue_date": "2026-11-01",
             "due_date": "2026-11-20",
             "items": [
-                {"description": "Web Tasarım ve Geliştirme", "quantity": 1, "unit_amount_cents": 1500000, "vat_rate": 0},
-                {"description": "Yıllık Sunucu Barındırma", "quantity": 2, "unit_amount_cents": 250000, "vat_rate": 0}
+                {"description": "Web Tasarım ve Geliştirme", "quantity_milli": 1000, "unit_amount_cents": 1500000, "vat_rate": 0},
+                {"description": "Yıllık Sunucu Barındırma", "quantity_milli": 2000, "unit_amount_cents": 250000, "vat_rate": 0}
             ]
         }
         res = self.client.post("/api/invoices", json=payload)
@@ -109,7 +109,7 @@ class InvoiceApiTestCase(unittest.TestCase):
             "invoice_number": "FTR-X",
             "issue_date": "2026-11-10",
             "due_date": "2026-11-01",
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 0}]
+            "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 0}]
         })
         self.assertEqual(res2.status_code, 400)
 
@@ -119,7 +119,7 @@ class InvoiceApiTestCase(unittest.TestCase):
             "invoice_number": "FTR-X",
             "issue_date": "2026-11-01",
             "due_date": "2026-11-10",
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 0}]
+            "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 0}]
         })
         self.assertEqual(res3.status_code, 404)
 
@@ -131,7 +131,7 @@ class InvoiceApiTestCase(unittest.TestCase):
             "invoice_number": "FTR-PAY-01",
             "issue_date": "2026-11-01",
             "due_date": "2026-11-15",
-            "items": [{"description": "Danışmanlık Hizmeti", "quantity": 1, "unit_amount_cents": 1000000, "vat_rate": 0}]
+            "items": [{"description": "Danışmanlık Hizmeti", "quantity_milli": 1000, "unit_amount_cents": 1000000, "vat_rate": 0}]
         })
         inv_id = create_res.get_json()["id"]
 

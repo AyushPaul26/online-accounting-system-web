@@ -81,7 +81,8 @@ erDiagram
         INTEGER id PK
         INTEGER invoice_id FK
         TEXT description
-        INTEGER quantity
+        INTEGER quantity_milli "binde bir: 1500 = 1,5"
+        TEXT unit "adet | saat | gün | ay | kg | gram | litre | metre | m² | paket"
         INTEGER unit_amount_cents "KDV hariç"
         INTEGER vat_rate "0 | 1 | 10 | 20 (KDV yüzdesi)"
     }
@@ -450,7 +451,8 @@ Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) 
       {
         "id": 1,
         "description": "Stok ve Depo Takip Modülü",
-        "quantity": 1,
+        "quantity_milli": 1000,
+        "unit": "adet",
         "unit_amount_cents": 3500000,
         "vat_rate": 20,
         "total_cents": 3500000
@@ -458,7 +460,8 @@ Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) 
       {
         "id": 2,
         "description": "El Terminali Entegrasyonu",
-        "quantity": 3,
+        "quantity_milli": 3000,
+        "unit": "adet",
         "unit_amount_cents": 500000,
         "vat_rate": 10,
         "total_cents": 1500000
@@ -496,7 +499,7 @@ Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) 
 
 #### Fatura Tutarları ve KDV
 KDV oranı kaleme aittir; bir faturada farklı oranlar bulunabilir. Tutarları sunucu hesaplar:
-- `items[].total_cents`: Kalemin **KDV hariç** tutarı (miktar × birim fiyat).
+- `items[].total_cents`: Kalemin **KDV hariç** tutarı (miktar × birim fiyat). Her kalem ayrı ayrı tam kuruşa **yarım yukarı** yuvarlanır: 1,5 × 3,33 TL = 4,995 → 5,00 TL.
 - `subtotal_cents`: Kalemlerin KDV hariç toplamı. `total_cents` = `subtotal_cents` + `vat_cents`.
 - `vat_cents`: Aynı orandaki kalemlerin tutarları toplanır ve KDV her oran için **bir kez**, tam kuruşa **yarım yukarı** yuvarlanarak hesaplanır; sonuç bu tutarların toplamıdır. Örneğin 1050 kuruşun %1'i 11 kuruştur; %20'lik 2 kuruşluk üç kalemin KDV'si 1 kuruştur (6 × %20 = 1,2).
 - `vat_breakdown`: Oranların ayrı ayrı KDV hariç tutarı ve KDV'si. Orana göre artan sıradadır, yalnızca faturada bulunan oranları (`0` dahil) içerir ve toplamı `subtotal_cents` ile `vat_cents` değerlerini verir. Yalnızca fatura detayında (oluşturma ve güncelleme yanıtları dahil) vardır, listede yoktur.
@@ -520,13 +523,15 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
     "items": [
       {
         "description": "Web Tasarım Hizmeti",
-        "quantity": 1,
+        "quantity_milli": 1000,
+        "unit": "adet",
         "unit_amount_cents": 1500000,
         "vat_rate": 20
       },
       {
         "description": "Kullanım Kitabı",
-        "quantity": 2,
+        "quantity_milli": 2000,
+        "unit": "adet",
         "unit_amount_cents": 50000,
         "vat_rate": 10
       }
@@ -534,6 +539,10 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
   }
   ```
   - `invoice_number` 1–50 karakterdir; satır sonu ve kontrol karakterleri `400` döner.
+  - `quantity_milli` miktarın binde bir ölçeğindeki tam sayı halidir: `1500` = 1,5; `1` = 0,001. En çok `100000000` (100.000) olabilir; verilmezse `1000` (1) kabul edilir. Ondalıklı sayı ve metin `400` döner.
+  - `unit` şunlardan biridir: `adet`, `saat`, `gün`, `ay`, `kg`, `gram`, `litre`, `metre`, `m²`, `paket`. Verilmezse `adet` kabul edilir.
+  - Yuvarlanmış tutarı 1 kuruşun altında kalan kalem `400` döner.
+  - Kalemdeki eski `quantity` alanı kaldırıldı; gönderilirse `400` döner. Böylece önbellekte kalmış eski bir arayüz yanlış miktarlı fatura kaydedemez.
   - `vat_rate` her kalemde **zorunludur**; yalnızca `0`, `1`, `10` veya `20` tam sayıları kabul edilir. Eksik veya geçersizse `400` döner.
   - Faturanın üst düzeyindeki eski `vat_rate` alanı kaldırıldı. Gönderilirse değeri ne olursa olsun `400` döner; böylece önbellekte kalmış eski bir arayüz yanlış KDV'li fatura kaydedemez.
   - KDV ayrı bir fatura kalemi olarak gönderilmez; [tutarları sunucu hesaplar](#fatura-tutarları-ve-kdv).

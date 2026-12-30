@@ -168,7 +168,7 @@ class BrowserTestCase(unittest.TestCase):
 
     def add_invoice(self, customer, number="FTR-1", cents=100_000, vat_rate=20, due_date=TODAY, items=None):
         """Tek kalemli fatura; birden çok kalem için ``items`` verilir."""
-        items = items or [{"description": "Danışmanlık", "quantity": 1, "unit_amount_cents": cents, "vat_rate": vat_rate}]
+        items = items or [{"description": "Danışmanlık", "quantity_milli": 1000, "unit_amount_cents": cents, "vat_rate": vat_rate}]
         return self.post(
             "/api/invoices", customer_id=customer["id"], invoice_number=number, issue_date=TODAY, due_date=due_date,
             items=items)
