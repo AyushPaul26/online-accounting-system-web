@@ -15,6 +15,21 @@ STYLES_CSS = (ROOT / "styles.css").read_text(encoding="utf-8")
 
 
 class FrontendWiringTests(unittest.TestCase):
+    def test_every_dialog_is_labelled_by_its_heading(self):
+        dialogs = re.findall(r"<dialog\b([^>]*)>(.*?)</dialog>", INDEX_HTML, re.S)
+        self.assertTrue(dialogs)
+        for attributes, content in dialogs:
+            with self.subTest(dialog=attributes):
+                heading = re.search(r'<h2\b([^>]*)>(.*?)</h2>', content, re.S)
+                self.assertIsNotNone(heading)
+                self.assertTrue(heading.group(2).strip())
+                label = re.search(r'\baria-labelledby="([^"]+)"', attributes)
+                self.assertIsNotNone(label)
+                heading_id = re.search(r'\bid="([^"]+)"', heading.group(1))
+                self.assertIsNotNone(heading_id)
+                self.assertEqual(label.group(1), heading_id.group(1))
+                self.assertEqual(len(re.findall(rf'\bid="{re.escape(heading_id.group(1))}"', INDEX_HTML)), 1)
+
     def test_every_element_id_used_by_app_js_exists_in_index_html(self):
         used = set(re.findall(r'\$\("([A-Za-z0-9_-]+)"\)', APP_JS))
         defined = set(re.findall(r'\bid="([A-Za-z0-9_-]+)"', INDEX_HTML))
