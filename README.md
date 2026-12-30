@@ -135,7 +135,7 @@ Adımlar, alan adı sunucuya yönlendirilmiş bir Ubuntu 24.04 (Python 3.12) sun
    curl http://127.0.0.1:8000/healthz      # {"status":"ok"}
    ```
 
-4. `/etc/caddy/Caddyfile` dosyasının içeriğini kendi alan adınızla değiştirin ve `sudo systemctl reload caddy` çalıştırın:
+4. `/etc/caddy/Caddyfile` dosyasının içeriğini kendi alan adınızla değiştirin ve `sudo systemctl restart caddy` çalıştırın. Komut hata verirse `sudo journalctl -u caddy -e` nedenini gösterir; `address already in use`, 80 veya 443 numaralı bağlantı noktasını Nginx ya da Apache gibi başka bir programın kullandığı anlamına gelir:
 
    ```text
    hesap.example.com {

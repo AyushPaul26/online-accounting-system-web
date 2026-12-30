@@ -146,14 +146,15 @@ jobs:
         timeout-minutes: 3
         run: |
           set -x
-          printf 'localhost {\n    reverse_proxy 127.0.0.1:8000\n}\n' | sudo tee /etc/caddy/Caddyfile
-          sudo timeout 60 systemctl reload caddy
+          # Bazı GitHub makinelerinde 443 doludur; bu yüzden burada 8443 kullanılır
+          printf '{\n    auto_https disable_redirects\n}\nlocalhost:8443 {\n    reverse_proxy 127.0.0.1:8000\n}\n' | sudo tee /etc/caddy/Caddyfile
+          sudo timeout 60 systemctl restart caddy
           send() { curl -fsS -k --max-time 15 --retry 5 --retry-all-errors -b "$RUNNER_TEMP/jar" -c "$RUNNER_TEMP/jar" -H "Content-Type: application/json" "$@"; }
-          send https://localhost/healthz
-          send https://localhost/api/auth/register -d '{"username": "ayse", "password": "ilk_sifre_123"}' > /dev/null
-          send https://localhost/api/customers -d '{"name": "Deneme Ltd."}'
+          send https://localhost:8443/healthz
+          send https://localhost:8443/api/auth/register -d '{"username": "ayse", "password": "ilk_sifre_123"}' > /dev/null
+          send https://localhost:8443/api/customers -d '{"name": "Deneme Ltd."}'
           sudo systemctl restart hesap
-          send https://localhost/api/customers | grep "Deneme Ltd."
+          send https://localhost:8443/api/customers | grep "Deneme Ltd."
           cd /opt/hesap && sudo -u hesap venv/bin/python database/backup.py al
 
       - name: Show service logs
