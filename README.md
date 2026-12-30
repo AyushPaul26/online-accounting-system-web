@@ -143,6 +143,21 @@ online-accounting-system-web/
 │   ├── api.md               # Detaylı REST API referansı ve ER diyagramı
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
 ├── e2e/                     # Tarayıcı testleri (Playwright)
+├── hesap/                   # Sunucu kodu (Flask Blueprint'leri)
+│   ├── app.py               # Uygulamayı kurar, Blueprint'leri ve hata yanıtlarını bağlar
+│   ├── auth.py              # Giriş, kayıt, şifre ve kurtarma kodu uçları
+│   ├── config.py            # Dosya yolları, .env ve HESAP_* ayarları
+│   ├── customers.py         # Müşteri uçları
+│   ├── dates.py             # Türkiye tarihi ve ay adları
+│   ├── db.py                # Veritabanı bağlantısı ve Türkçe arama
+│   ├── errors.py            # JSON hata yanıtları
+│   ├── invoices.py          # Fatura ve tahsilat uçları, KDV ve toplam hesabı
+│   ├── pages.py             # HTML sayfaları ve statik dosyalar (her dosyanın kendi yolu vardır)
+│   ├── pdf.py               # Fatura ve özet PDF çizimi
+│   ├── reports.py           # CSV ve PDF indirme uçları
+│   ├── security.py          # Oturum, giriş sınırı ve güvenlik başlıkları
+│   ├── summary.py           # Özet hesapları (panel ve özet PDF'i aynı fonksiyonu kullanır)
+│   └── transactions.py      # Gelir-gider uçları
 ├── tests/                   # Otomatik birim ve entegrasyon testleri
 ├── vendor/
 │   ├── fonts/               # DejaVu Sans 2.37 (PDF'lere gömülür) ve lisansı
@@ -153,7 +168,7 @@ online-accounting-system-web/
 ├── index.html               # Gelir-gider ve muhasebe ekranı
 ├── login.html               # Giriş ve kayıt ekranı
 ├── login.js                 # Giriş ve kayıt ekranının davranışı
-├── server.py                # Flask uygulaması ve tüm REST API uçları
+├── server.py                # Giriş dosyası: sunucuyu başlatır (`python server.py`)
 ├── styles.css               # Açık/koyu tema ve duyarlı stiller
 ├── requirements.txt         # Python bağımlılıkları (Flask, ReportLab, tzdata)
 ├── requirements-dev.txt     # Tarayıcı testleri ve Ruff (yalnızca geliştirme)
