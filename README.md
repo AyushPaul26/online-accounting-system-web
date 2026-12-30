@@ -82,6 +82,35 @@ Backend API uçlarının ve veritabanı izolasyonunun doğruluğunu test etmek i
 python -m unittest discover tests -v
 ```
 
+### Tarayıcı testleri
+
+`e2e/` klasöründeki testler giriş, işlem, fatura ve tahsilat akışlarını gerçek tarayıcıda dener. Beklenmeyen bir konsol veya CSP hatası da testi düşürür. Gereken paketler yalnızca geliştirme içindir; uygulamayı çalıştırmak için kurulmaz:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python -m unittest discover e2e -v
+```
+
+Tek dosya için `-p test_invoices.py` ekleyin. Uygulama geçici bir klasördeki kopyasından ve boş bir veritabanıyla çalışır; `database/hesap.db` ve `.env` dosyalarınız okunmaz ve değişmez.
+
+| Değişken | Açıklama |
+| --- | --- |
+| `E2E_BROWSER_CHANNEL` | Chromium indirmek yerine kurulu tarayıcıyı kullanır, ör. `$env:E2E_BROWSER_CHANNEL = "msedge"` |
+| `E2E_ARTIFACTS` | Düşen testlerin ekran görüntüsü ve izi bu klasöre yazılır. İz dosyası `python -m playwright show-trace <dosya>.zip` ile açılır. |
+
+### Kod denetimi
+
+Python için Ruff (`ruff.toml`), JavaScript için ESLint (`eslint.config.mjs`, Node.js gerekir) kullanılır. İkisi de yalnızca olası hataları arar, biçimi değiştirmez:
+
+```powershell
+python -m ruff check .
+npm ci
+npx eslint app.js login.js
+```
+
+Birim testleri, tarayıcı testleri ve denetim her push'ta GitHub Actions'ta çalışır. CI'da düşen tarayıcı testlerinin ekran görüntüsü ve izi, çalışmanın sayfasındaki `e2e-artifacts` dosyasından indirilebilir.
+
 ## Hesaplar
 
 Kurulum hazır hesap açmaz. Yalnızca demo veri scripti (`database/seed_demo.py`) bir geliştirme hesabı oluşturur:
@@ -113,6 +142,7 @@ online-accounting-system-web/
 ├── docs/
 │   ├── api.md               # Detaylı REST API referansı ve ER diyagramı
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
+├── e2e/                     # Tarayıcı testleri (Playwright)
 ├── tests/                   # Otomatik birim ve entegrasyon testleri
 ├── vendor/
 │   ├── fonts/               # DejaVu Sans 2.37 (PDF'lere gömülür) ve lisansı
@@ -125,7 +155,11 @@ online-accounting-system-web/
 ├── login.js                 # Giriş ve kayıt ekranının davranışı
 ├── server.py                # Flask uygulaması ve tüm REST API uçları
 ├── styles.css               # Açık/koyu tema ve duyarlı stiller
-└── requirements.txt         # Python bağımlılıkları (Flask, ReportLab, tzdata)
+├── requirements.txt         # Python bağımlılıkları (Flask, ReportLab, tzdata)
+├── requirements-dev.txt     # Tarayıcı testleri ve Ruff (yalnızca geliştirme)
+├── ruff.toml                # Python denetim kuralları
+├── eslint.config.mjs        # JavaScript denetim kuralları
+└── package.json             # ESLint sürümleri (yalnızca geliştirme)
 ```
 
 Yerel veritabanı `database/hesap.db` dosyasında oluşturulur; bu dosya Git'e eklenmez.
