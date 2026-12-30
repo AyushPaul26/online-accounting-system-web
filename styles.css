@@ -517,6 +517,11 @@ form select {
   padding: 15px 22px;
   font-size: 13px;
   z-index: 10;
+  max-width: calc(100vw - 48px);
+  border: 1px solid #ffffff40;
+  box-shadow: 0 8px 24px #0000004d;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 .sr-only {
   position: absolute;

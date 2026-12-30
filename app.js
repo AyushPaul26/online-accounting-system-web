@@ -8,7 +8,7 @@ const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", 
 const timeZone = "Europe/Istanbul";
 const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); // sv-SE: YYYY-AA-GG
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
-let records = [], customers = [], invoices = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, currentRoute = null, dashboardRequest = null;
+let records = [], customers = [], invoices = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null;
 const themeButton = $("theme-toggle");
 $("logout-button").addEventListener("click", async () => {
  const button = $("logout-button"); button.disabled = true;
@@ -35,7 +35,22 @@ async function api(path, options = {}) {
  if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error || "Sunucu isteği tamamlanamadı."); }
  return response.status === 204 ? null : response.json();
 }
-function notify(message) { clearTimeout(toastTimer); $("toast").textContent = message; $("toast").hidden = false; toastTimer = setTimeout(() => $("toast").hidden = true, 4500); }
+// showModal() ile açılan pencere üst katmandadır ve dışındaki her şeyi etkisiz kılar. Bu yüzden bildirim en üstteki
+// açık pencereye taşınır; ekran okuyucu metni ise sayfada ve her pencerede hazır duran duyuru alanlarına yazılır.
+const dialogs = [...document.querySelectorAll("dialog")], openDialogs = [];
+const topLayer = () => openDialogs.at(-1) || document.body;
+for (const host of [document.body, ...dialogs]) { const region = document.createElement("div"); region.className = "sr-only announcer"; region.setAttribute("role", "status"); host.append(region); }
+const dialogObserver = new MutationObserver(changes => {
+ for (const { target } of changes) { const index = openDialogs.indexOf(target); if (index >= 0) openDialogs.splice(index, 1); if (target.open) openDialogs.push(target); }
+ topLayer().append($("toast"));
+});
+for (const dialog of dialogs) dialogObserver.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+const clearAnnouncements = () => document.querySelectorAll(".announcer").forEach(region => region.textContent = "");
+function notify(message) {
+ clearTimeout(toastTimer); clearTimeout(announceTimer); clearAnnouncements(); $("toast").textContent = message; $("toast").hidden = false;
+ toastTimer = setTimeout(() => { $("toast").hidden = true; clearAnnouncements(); }, 4500);
+ announceTimer = setTimeout(() => topLayer().querySelector(":scope > .announcer").textContent = message, 150);
+}
 function setCategories(selected) { $("category").replaceChildren(...categories[$("type").value].map(name => new Option(name, name))); if (selected) $("category").value = selected; }
 function openForm(record) { $("transaction-form").reset(); editingId = record?.id || null; $("dialog-title").textContent = record ? "İşlemi düzenle" : "Yeni işlem ekle"; $("type").value = record?.type || "income"; setCategories(record?.category); $("amount").value = record ? (record.cents / 100).toFixed(2) : ""; $("date").value = record?.date || today(); $("description").value = record?.description || ""; $("form-error").textContent = ""; $("transaction-dialog").showModal(); }
 function cell(text, className) { const td = document.createElement("td"); td.textContent = text; if (className) td.className = className; return td; }

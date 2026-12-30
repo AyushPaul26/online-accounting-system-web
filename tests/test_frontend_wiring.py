@@ -103,5 +103,13 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertNotRegex(APP_JS, r"\.get(FullYear|Month|Date)\(\)")
 
 
+    def test_toast_moves_into_the_open_dialog_and_is_announced(self):
+        self.assertIn('topLayer().append($("toast"))', APP_JS)
+        self.assertIn('region.setAttribute("role", "status")', APP_JS)
+        self.assertIn('attributeFilter: ["open"]', APP_JS)
+        # Görünen kutu taşındığı için duyuruyu ayrı alan yapar; metin iki kez okunmamalı.
+        self.assertRegex(INDEX_HTML, r'<div id="toast" aria-hidden="true" hidden>')
+
+
 if __name__ == "__main__":
     unittest.main()
