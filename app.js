@@ -30,7 +30,7 @@ themeButton.addEventListener("click", () => {
 });
 
 async function api(path, options = {}) {
- const response = await fetch(path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
+ const response = await fetch(path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } }).catch(error => { throw error.name === "AbortError" ? error : new Error("Sunucuya ulaşılamadı."); });
  if (response.status === 401) { location.href = "/giris"; throw new Error("Oturum süreniz doldu."); }
  if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error || "Sunucu isteği tamamlanamadı."); }
  return response.status === 204 ? null : response.json();
@@ -147,6 +147,7 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeSidebar
 window.addEventListener("hashchange",renderRoute);
 setupDashboardFilters();
 $("dashboard-month").addEventListener("change",loadDashboard); $("dashboard-year").addEventListener("change",loadDashboard);
+$("dashboard-retry").addEventListener("click",retryDashboard);
 $("quick-income").addEventListener("click",()=>{openForm();$("type").value="income";setCategories();$("dialog-title").textContent="Yeni gelir ekle";});
 $("quick-expense").addEventListener("click",()=>{openForm();$("type").value="expense";setCategories();$("dialog-title").textContent="Yeni gider ekle";});
 $("quick-invoice").addEventListener("click",()=>{location.hash="invoices";});
@@ -479,9 +480,10 @@ function renderDashboardTables(lists){
 async function loadDashboard(){
  const year=$("dashboard-year").value,month=$("dashboard-month").value,feedback=$("dashboard-error"),request=new AbortController();
  dashboardRequest?.abort();dashboardRequest=request;
- feedback.hidden=false;feedback.className="dashboard-feedback is-loading";feedback.textContent="Özet yükleniyor…";
+ feedback.hidden=false;feedback.className="dashboard-feedback is-loading";$("dashboard-error-text").textContent="Özet yükleniyor…";$("dashboard-retry").hidden=true;
  try{
   const data=await api(`/api/dashboard/summary?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`,{signal:request.signal}),cards=data.cards,period=data.period,series=data.charts.monthly_series;
+  $("dashboard-content").hidden=false;
   $("dashboard-income").textContent=currency(cards.income_cents);$("dashboard-expense").textContent=currency(cards.expense_cents);$("dashboard-net").textContent=currency(cards.net_cents);$("dashboard-pending").textContent=currency(cards.pending_receivables_cents);
   $("dashboard-net").classList.toggle("negative-total",cards.net_cents<0);$("dashboard-net-caption").textContent=cards.net_cents<0?"Negatif dönem farkı · zarar":cards.net_cents>0?"Pozitif dönem farkı · kâr":"Gelir ve gider dengede";
   $("dashboard-pending-caption").textContent=cards.overdue_receivables_cents>0?`${currency(cards.overdue_receivables_cents)} vadesi geçmiş`:"Ay filtresinden bağımsız tüm açık faturalar";
@@ -489,7 +491,15 @@ async function loadDashboard(){
   $("dashboard-recent-caption").textContent=`${period.month_name} ${period.year} içindeki son beş kayıt`;
   lastDashboard={series,breakdown:data.charts.categories_breakdown,totalCents:cards.expense_cents};renderChartTables(series,period.year);drawDashboardCharts();renderDashboardTables(data.lists);
   feedback.hidden=true;
- }catch(error){if(request.signal.aborted)return;feedback.className="dashboard-feedback is-error";feedback.textContent=`Gösterge paneli yüklenemedi: ${error.message}`;}
+ }catch(error){if(request.signal.aborted)return;
+  // Eski ayın tutarları seçili ayın verisi sanılmasın: başarılı bir yanıt gelene kadar içerik gizli kalır.
+  $("dashboard-content").hidden=true;lastDashboard=null;
+  feedback.className="dashboard-feedback is-error";$("dashboard-error-text").textContent=`Özet paneli yüklenemedi: ${error.message}`;$("dashboard-retry").hidden=false;
+ }
+}
+async function retryDashboard(){
+ await loadDashboard();
+ if(document.activeElement===document.body)($("dashboard-retry").hidden?$("dashboard-month"):$("dashboard-retry")).focus();
 }
 
 async function downloadDashboardPdf(){

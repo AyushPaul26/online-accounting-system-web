@@ -120,5 +120,18 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertIn("renderChartTables(series,period.year);", APP_JS)
 
 
+    def test_failed_dashboard_request_hides_stale_data_and_offers_retry(self):
+        source = APP_JS[APP_JS.index("async function loadDashboard()"):]
+        source = source[:source.index("\n}")]
+        failure = source[source.index("}catch(error){"):]
+        self.assertLess(failure.index("if(request.signal.aborted)return;"), failure.index('$("dashboard-content").hidden=true;'))
+        self.assertIn('$("dashboard-retry").hidden=false;', failure)
+        # İçerik, grafikler çizilmeden önce görünür olmalı; gizli alanda çizilen grafik sıfır boyutlu kalır.
+        self.assertLess(source.index('$("dashboard-content").hidden=false;'), source.index("drawDashboardCharts();"))
+        content = INDEX_HTML[INDEX_HTML.index('id="dashboard-content"'):INDEX_HTML.index('id="view-transactions"')]
+        for element_id in ("dashboard-income", "monthly-chart", "monthly-chart-data", "net-chart-data", "dashboard-recent-rows"):
+            self.assertIn(f'id="{element_id}"', content)
+
+
 if __name__ == "__main__":
     unittest.main()

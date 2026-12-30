@@ -1736,6 +1736,11 @@ dialog {
   transform: none;
 }
 .dashboard-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin: -4px 0 15px;
   padding: 11px 14px;
   border: 1px solid var(--line);
