@@ -15,6 +15,27 @@ SCHEMA_PATH = HERE / "schema.sql"
 DEMO_USERNAME = "user"
 DEMO_PASSWORD = "user"
 
+# Yeni işletmenin ilk kategorileri; kullanıcı sonradan değiştirebilir (hesap/categories.py).
+STARTER_CATEGORIES = [
+    ("Hizmet geliri", "income"),
+    ("Ürün satışı", "income"),
+    ("Diğer gelirler", "income"),
+    ("Kira", "expense"),
+    ("Faturalar", "expense"),
+    ("Ulaşım", "expense"),
+    ("Ekipman", "expense"),
+    ("Personel", "expense"),
+    ("Diğer giderler", "expense"),
+]
+
+
+def starter_categories(connection: sqlite3.Connection, business_id: int) -> None:
+    """Add the starter categories that the business does not have."""
+    connection.executemany(
+        "INSERT OR IGNORE INTO categories (business_id, name, type) VALUES (?, ?, ?)",
+        [(business_id, name, kind) for name, kind in STARTER_CATEGORIES],
+    )
+
 
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)

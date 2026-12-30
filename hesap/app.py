@@ -6,7 +6,7 @@ import sqlite3
 from flask import Flask
 from werkzeug.exceptions import HTTPException
 
-from hesap import auth, customers, invoices, pages, reports, summary, transactions
+from hesap import auth, categories, customers, invoices, pages, reports, summary, transactions
 from hesap.config import load_secret_key
 from hesap.errors import handle_database_error, handle_http_error, handle_unexpected_error
 from hesap.security import apply_security_headers
@@ -25,6 +25,6 @@ def create_app(import_name):
     app.register_error_handler(sqlite3.OperationalError, handle_database_error)
     app.register_error_handler(HTTPException, handle_http_error)
     app.register_error_handler(Exception, handle_unexpected_error)
-    for module in (pages, auth, transactions, customers, invoices, summary, reports):
+    for module in (pages, auth, categories, transactions, customers, invoices, summary, reports):
         app.register_blueprint(module.bp)
     return app

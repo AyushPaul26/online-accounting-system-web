@@ -399,6 +399,19 @@ def delete_invoice(invoice_id):
     return "", 204
 
 
+def payment_category(connection, business_id, chosen_id):
+    """Id of the income category for a payment; without a choice "Hizmet geliri", else the oldest one."""
+    names = {row["id"]: row["name"] for row in connection.execute(
+        "SELECT id, name FROM categories WHERE business_id = ? AND type = 'income' ORDER BY id", (business_id,))}
+    if chosen_id is not None:
+        if type(chosen_id) is not int or chosen_id not in names:
+            raise ValueError("Tahsilat için geçerli bir gelir kategorisi seçin.")
+        return chosen_id
+    if not names:
+        raise ValueError("Tahsilat kaydetmek için önce bir gelir kategorisi ekleyin.")
+    return next((category_id for category_id, name in names.items() if name == "Hizmet geliri"), next(iter(names)))
+
+
 @bp.post("/api/invoices/<int:invoice_id>/payments")
 @login_required
 def create_invoice_payment(invoice_id):
@@ -439,20 +452,16 @@ def create_invoice_payment(invoice_id):
         if amount_cents > remaining:
             return jsonify(error=f"Tahsilat tutarı kalan bakiyeden (₺{remaining/100:.2f}) fazla olamaz."), 400
 
-        # Varsayılan gelir kategorisini bul
-        cat = connection.execute("""
-            SELECT id FROM categories WHERE business_id = ? AND type = 'income' AND name = 'Hizmet geliri'
-        """, (business_id,)).fetchone()
-        if not cat:
-            cat = connection.execute("""
-                SELECT id FROM categories WHERE business_id = ? AND type = 'income' LIMIT 1
-            """, (business_id,)).fetchone()
+        try:
+            income_category_id = payment_category(connection, business_id, payload.get("category_id"))
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
 
         tx_desc = f"Tahsilat: #{inv['invoice_number']} - {inv['customer_name']}"
         tx_cursor = connection.execute("""
             INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description)
             VALUES (?, ?, 'income', ?, ?, ?)
-        """, (business_id, cat["id"], amount_cents, payment_date, tx_desc))
+        """, (business_id, income_category_id, amount_cents, payment_date, tx_desc))
         transaction_id = tx_cursor.lastrowid
 
         p_cursor = connection.execute("""

@@ -1,6 +1,7 @@
 """Income and expense records."""
 
 from datetime import date
+import re
 
 from flask import Blueprint, jsonify, request, session
 
@@ -44,6 +45,14 @@ def transaction_filter(args, business_id):
             raise ValueError("Geçersiz işlem türü filtresi.")
         conditions.append("t.type = ?")
         params.append(kind)
+
+    category = value_of("category_id")
+    if category:
+        if not re.fullmatch("[0-9]+", category):
+            raise ValueError("Geçersiz kategori filtresi.")
+        # Dönüşümü SQLite yapar: 64 bite sığmayan sayı hata vermez, hiçbir kategoriyle eşleşmez.
+        conditions.append("t.category_id = CAST(? AS INTEGER)")
+        params.append(category)
 
     month = value_of("month")
     if month:
@@ -130,6 +139,7 @@ def create_transaction():
     try:
         kind, cents, tx_date, category, description = validate(request.get_json(silent=True))
         with db() as connection:
+            lock_for_write(connection)  # kategori, kayıt yazılana kadar silinemesin
             business_id = session["business_id"]
             cat_id = category_id(connection, business_id, kind, category)
             cursor = connection.execute("""
@@ -153,6 +163,7 @@ def update_transaction(transaction_id):
     try:
         kind, cents, tx_date, category, description = validate(request.get_json(silent=True))
         with db() as connection:
+            lock_for_write(connection)  # kategori, kayıt yazılana kadar silinemesin
             business_id = session["business_id"]
             if is_invoice_payment_transaction(connection, transaction_id, business_id):
                 return jsonify(error=LOCKED_TRANSACTION_MESSAGE), 409
