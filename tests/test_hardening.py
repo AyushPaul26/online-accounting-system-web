@@ -144,6 +144,7 @@ class LegacyMigrationTests(unittest.TestCase):
         )
         self.assertNotIn("vat_rate", schema)
         conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(schema)
         biz = conn.execute("INSERT INTO businesses (name) VALUES ('B')").lastrowid

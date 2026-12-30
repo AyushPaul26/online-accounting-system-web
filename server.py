@@ -1,6 +1,7 @@
 """Local Flask API for the Hesap income and expense screen."""
 
 from collections import defaultdict
+from contextlib import contextmanager
 import csv
 from datetime import date
 from functools import wraps
@@ -185,11 +186,17 @@ def check_password(password_hash, password):
         return False
 
 
+@contextmanager
 def db():
+    """Yield a connection; commit on success, roll back on error, always close."""
     connection = sqlite3.connect(DB_PATH)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def as_record(row):
