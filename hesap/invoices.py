@@ -6,8 +6,9 @@ import unicodedata
 
 from flask import Blueprint, jsonify, request, session
 
-from hesap.dates import today_local
+from hesap.dates import today_local, validate_month
 from hesap.db import db, lock_for_write, search_pattern
+from hesap.pagination import load_list, requested_page
 from hesap.security import login_required
 
 
@@ -27,12 +28,13 @@ INVOICE_BALANCE_SQL = (
     "COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents"
 )
 # as_invoice_summary bu sorgunun satırlarını bekler; WHERE ve sıralama kullanan yerde eklenir.
-INVOICE_SELECT = f"""
-    SELECT i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-           i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at, {INVOICE_BALANCE_SQL}
+INVOICE_COLUMNS = f"""i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
+           i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at, {INVOICE_BALANCE_SQL}"""
+INVOICE_TABLES = """
     FROM invoices i
     JOIN customers c ON c.id = i.customer_id
 """
+INVOICE_SELECT = f"SELECT {INVOICE_COLUMNS} {INVOICE_TABLES}"
 INVOICE_ORDER = "ORDER BY i.issue_date DESC, i.id DESC"
 INVOICE_STATUS_FILTERS = ("unpaid", "partially_paid", "paid", "cancelled", "overdue")
 
@@ -70,7 +72,7 @@ def invoice_filter(args, business_id):
     month = value_of("month")
     if month:
         conditions.append("i.issue_date LIKE ?")
-        params.append(f"{month}%")
+        params.append(f"{validate_month(month)}%")
 
     for name, label, operator in (("due_from", "başlangıcı", ">="), ("due_to", "bitişi", "<=")):
         due_date = value_of(name)
@@ -234,11 +236,12 @@ def validate_invoice(payload):
 def list_invoices():
     try:
         where, params = invoice_filter(request.args, session["business_id"])
+        paging = requested_page(request.args)
     except ValueError as error:
         return jsonify(error=str(error)), 400
     with db() as connection:
-        rows = connection.execute(f"{INVOICE_SELECT} {where} {INVOICE_ORDER}", params).fetchall()
-    return jsonify([as_invoice_summary(r) for r in rows])
+        return jsonify(load_list(connection, INVOICE_COLUMNS, f"{INVOICE_TABLES} {where}",
+                                 INVOICE_ORDER, params, as_invoice_summary, paging))
 
 
 @bp.get("/api/invoices/<int:invoice_id>")

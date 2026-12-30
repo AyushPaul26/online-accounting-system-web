@@ -100,5 +100,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
 
 CREATE INDEX IF NOT EXISTS idx_invoices_business_due
     ON invoices (business_id, due_date);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice
+    ON invoice_items (invoice_id);
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice
     ON invoice_payments (invoice_id, payment_date);

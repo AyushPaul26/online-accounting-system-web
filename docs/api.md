@@ -101,6 +101,17 @@ erDiagram
 - **Hata Yanıtları:** Doğrulama hatalarında `400 Bad Request`, bulunamayan kayıtlarda `404 Not Found`, çakışmalarda (aynı fatura no veya ilişkili kayıt silme engeli) `409 Conflict` ve `{"error": "Açıklayıcı Türkçe mesaj"}` döner. Veritabanı başka bir yazma işlemi nedeniyle kilitliyse de `409` döner; istek kısa süre sonra tekrarlanabilir. JSON nesnesi bekleyen uçlar başka türde (dizi, metin, sayı) veya bozuk gövdeye `400` döner. `/api/*` altındaki `404`, `405` ve `500` yanıtları da aynı JSON biçimindedir.
 - **Tarihler:** Gecikme (`is_overdue`, `overdue`) ve varsayılan dönem hesapları sunucunun saat diliminden bağımsız olarak Türkiye tarihine (`Europe/Istanbul`) göre yapılır. `created_at` alanları UTC'dir (`YYYY-MM-DD HH:MM:SS`); istemci gösterirken yerel saate çevirmelidir.
 
+### Sayfalama
+`GET /api/transactions`, `GET /api/customers` ve `GET /api/invoices` sayfa sayfa alınabilir:
+- `?limit=50`: Sayfadaki kayıt sayısı, 1–200 (varsayılan `50`).
+- `?page=1`: Sayfa numarası, 1'den başlar (varsayılan `1`).
+
+İkisinden biri verilirse yanıt aşağıdaki nesnedir; ikisi de verilmezse bütün kayıtlar düz dizi olarak döner. `total`, filtrelere uyan bütün kayıtların sayısıdır.
+```json
+{ "items": [ ... ], "total": 137, "page": 1, "limit": 50 }
+```
+Son sayfadan büyük `page` hata değildir: `items` boş, `total` doğru döner. Boş değer dahil geçersiz `limit` veya `page` `400` alır. Sıralama kesindir (eşitlikte `id`): kayıtlar değişmedikçe hiçbir kayıt iki sayfada görünmez veya atlanmaz.
+
 ---
 
 ## 3. Kimlik Doğrulama (`Auth`) Uçları
@@ -177,7 +188,12 @@ Oturumdaki kullanıcıyı, **kendi işletmesinin adını** (kenar çubuğunda g�
 ## 4. Gelir ve Gider İşlemleri (`Transactions`)
 
 ### `GET /api/transactions`
-Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (en yeniden eskiye) listeler.
+Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (en yeniden eskiye) listeler. [Sayfalanabilir](#sayfalama).
+- **Sorgu Parametreleri (İsteğe Bağlı):**
+  - `?q=kira`: Açıklama veya kategoride arar; kurallar müşteri aramasıyla aynıdır.
+  - `?type=income` (`income` veya `expense`). Bilinmeyen değerde `400` döner.
+  - `?month=2026-11`: İşlem tarihinin ayı. `YYYY-AA` biçiminde geçerli bir ay değilse `400` döner.
+- Birden çok parametre verilirse hepsini sağlayan kayıtlar döner; boş parametre yok sayılır. `GET /api/reports/transactions/export` aynı parametreleri aynı kurallarla uygular.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   [
@@ -234,7 +250,7 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 ## 5. Müşteri Yönetimi (`Customers`)
 
 ### `GET /api/customers`
-İşletmeye kayıtlı müşterileri alfabetik sırayla listeler.
+İşletmeye kayıtlı müşterileri alfabetik sırayla listeler. [Sayfalanabilir](#sayfalama).
 - **Sorgu Parametreleri (İsteğe Bağlı):**
   - `?q=aranacak_kelime`: Müşteri adı, e-posta veya telefona göre filtreler. Büyük/küçük harf ayrımı Türkçe harflerde de yok sayılır (`şirin`, `ŞİRİN` kaydını bulur; `ı` ve `i` eş sayılır); `%` ve `_` düz karakter olarak aranır.
 - **Başarılı Yanıt (`200 OK`):**
@@ -249,6 +265,10 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
     }
   ]
   ```
+
+### `GET /api/customers/options`
+Seçim kutuları için işletmenin bütün müşterilerini, listeyle aynı sırada ve yalnızca `id` ile `name` alanlarıyla döner. Sayfalanmaz.
+- **Başarılı Yanıt (`200 OK`):** `[{"id": 1, "name": "Anadolu Teknoloji A.Ş."}]`
 
 ### `GET /api/customers/<id>`
 Tekil müşteri bilgisini döner (`200 OK` veya `404 Not Found`).
@@ -277,11 +297,11 @@ Müşteriyi siler (`204 No Content`).
 ## 6. Fatura ve Tahsilat Yönetimi (`Invoices & Payments`)
 
 ### `GET /api/invoices`
-Faturaları özet tutarlarıyla birlikte listeler.
+Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden eskiye listeler. [Sayfalanabilir](#sayfalama).
 - **Sorgu Parametreleri (İsteğe Bağlı):**
   - `?status=unpaid` (`unpaid`, `partially_paid`, `paid`, `cancelled` veya `overdue`). `overdue` = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş faturalar. Bilinmeyen değerde `400` döner.
   - `?customer_id=1`: Yalnızca bu müşterinin faturaları. Sayı değilse `400` döner; işletmede böyle bir müşteri yoksa sonuç boştur.
-  - `?month=2026-11`: Düzenleme tarihinin ayı.
+  - `?month=2026-11`: Düzenleme tarihinin ayı. `YYYY-AA` biçiminde geçerli bir ay değilse `400` döner.
   - `?due_from=2026-11-01` ve `?due_to=2026-11-30`: Vade tarihi aralığı; iki uç da dahildir, tek başına da kullanılabilir. `YYYY-AA-GG` biçiminde geçerli bir tarih değilse `400` döner. Başlangıç bitişten sonraysa sonuç boştur.
   - `?q=FTR-2026` (Fatura no veya müşteri adı araması; kurallar müşteri aramasıyla aynıdır)
 - Birden çok parametre verilirse hepsini sağlayan faturalar döner; boş parametre yok sayılır. `GET /api/reports/invoices/export` aynı parametreleri aynı kurallarla uygular.
@@ -485,7 +505,7 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 
 | Yöntem | Uç Nokta | Format | Açıklama |
 |---|---|---|---|
-| `GET` | `/api/reports/transactions/export?type=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. |
+| `GET` | `/api/reports/transactions/export?q=&type=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. Filtreler, sıralama ve `400` hataları `GET /api/transactions` ile aynıdır; parametresiz çağrı bütün işlemleri verir. |
 | `GET` | `/api/reports/invoices/export?q=&customer_id=&status=&month=&due_from=&due_to=` | `text/csv` (UTF-8 BOM) | Fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. Parametreler, sıralama ve `400` hataları `GET /api/invoices` ile aynıdır; parametresiz çağrı bütün faturaları verir. |
 | `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
 | `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu PDF olarak indirir. |
