@@ -57,7 +57,7 @@ class FrontendWiringTests(unittest.TestCase):
 
 
     def test_every_change_refreshes_the_open_view(self):
-        self.assertIn('currentRoute==="dashboard"?loadDashboard():lists[currentRoute].load()', APP_JS)
+        self.assertIn('currentRoute==="dashboard"?loadDashboard():lists[currentRoute]?.load()', APP_JS)
         for start, end in (
             ('$("transaction-form").addEventListener("submit"', "\n});"),
             ("function transactionRow(record)", "\n}"),  # silme
@@ -260,6 +260,42 @@ class FrontendWiringTests(unittest.TestCase):
                 self.assertIn(f".{table}.card-table tbody tr {{", mobile)
         self.assertEqual(STYLES_CSS.count("min-width: 760px"), 1)
         self.assertRegex(STYLES_CSS, r"\.table-wrap \{\s*position: relative;")
+
+    def test_company_and_customer_forms_have_every_billing_field(self):
+        for prefix in ("company", "customer"):
+            keys = re.findall(r'"(\w+)"', re.search(rf"\b{prefix}Keys=\[(.+?)\]", APP_JS).group(1))
+            self.assertLessEqual({"name", "address", "tax_office", "tax_number"}, set(keys))
+            for key in keys:
+                element_id = f"{prefix}-{key.replace('_', '-')}"
+                with self.subTest(element_id):  # sunucu verilmeyen alanı boşaltır; her alan formda bulunmalı
+                    self.assertRegex(INDEX_HTML, rf'<(input|textarea) id="{element_id}"[^>]*aria-describedby="[^"]*{element_id}-error"')
+                    self.assertIn(f'<p id="{element_id}-error" class="form-error"></p>', INDEX_HTML)
+            self.assertRegex(INDEX_HTML, rf'<textarea id="{prefix}-address"[^>]*maxlength="300"')
+            self.assertRegex(INDEX_HTML, rf'<input id="{prefix}-tax-number"[^>]*inputmode="numeric"')
+            self.assertRegex(INDEX_HTML, rf'<p id="{prefix}-form-error" class="form-error" role="alert"')
+
+    def test_company_form_appears_only_after_the_saved_details_arrive(self):
+        self.assertIn('<form id="company-form" novalidate hidden>', INDEX_HTML)
+        source = APP_JS[APP_JS.index("async function loadCompany()"):]
+        source = source[:source.index("\n}")]
+        self.assertLess(source.index('$("company-form").hidden=true;'), source.index('api("/api/business",'))
+        self.assertLess(source.index('api("/api/business",'), source.index('$("company-form").hidden=false;'))
+        self.assertNotIn('$("company-form").hidden=false;', source[source.index("} catch (error) {"):])
+        self.assertIn('api("/api/business",{method:"PUT",body:JSON.stringify(data)})', APP_JS)
+
+    def test_unsaved_settings_are_not_lost_silently(self):
+        route = APP_JS[APP_JS.index("function renderRoute()"):]
+        route = route[:route.index("\n}")]
+        self.assertLess(route.index("!leaveSettings()"), route.index("[data-view]"))
+        logout = APP_JS[APP_JS.index('$("logout-button").addEventListener'):]
+        self.assertLess(logout.index("if (!leaveSettings()) return;"), logout.index("/api/auth/logout"))
+        self.assertIn('addEventListener("beforeunload",event=>{ if (settingsDirty())', APP_JS)
+
+    def test_invoice_detail_shows_the_parties_stored_with_the_invoice(self):
+        self.assertIn('invoiceParty("Satıcı",invoice.seller),invoiceParty("Müşteri",invoice.customer)', APP_JS)
+        source = APP_JS[APP_JS.index("function invoiceParty("):]
+        self.assertNotIn("innerHTML", source[:source.index("\n}")])
+        self.assertRegex(STYLES_CSS, r"\.invoice-parties p \{[^}]*white-space: pre-line;")
 
     def test_payment_date_is_limited_like_the_api(self):
         self.assertIn("paymentDate.min=invoice.issue_date; paymentDate.max=today();", APP_JS)

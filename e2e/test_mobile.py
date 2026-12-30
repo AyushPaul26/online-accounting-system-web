@@ -15,7 +15,8 @@ class MobileTests(BrowserTestCase):
         self.add_transaction("Ayrıntılı açıklama " * 7, cents=99_999_999_999)
         self.add_transaction("K" * 150, cents=99_999_999_999, category="Personel", kind="expense")
         rows = {"dashboard": "#dashboard-pending-rows tr", "transactions": "#rows tr",
-                "invoices": "#invoice-rows tr", "customers": "#customer-rows tr"}
+                "invoices": "#invoice-rows tr", "customers": "#customer-rows tr",
+                "settings": "#company-form"}
         for width in (self.viewport["width"], 320):
             self.page.set_viewport_size({**self.viewport, "width": width})
             self.page.goto("/")

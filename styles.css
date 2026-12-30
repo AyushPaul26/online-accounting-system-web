@@ -14,7 +14,8 @@ body {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 button,
@@ -34,6 +35,7 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 summary:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;
@@ -504,7 +506,8 @@ form label {
   font-weight: 500;
 }
 form input,
-form select {
+form select,
+form textarea {
   display: block;
   width: 100%;
   border: 1px solid #dce5df;
@@ -800,7 +803,8 @@ dialog {
 .filters input,
 .filters select,
 form input,
-form select {
+form select,
+form textarea {
   background: var(--surface);
   border-color: var(--input-border);
   color: var(--text);
@@ -892,7 +896,8 @@ dialog {
 :root[data-theme="dark"] .filters input,
 :root[data-theme="dark"] .filters select,
 :root[data-theme="dark"] form input,
-:root[data-theme="dark"] form select {
+:root[data-theme="dark"] form select,
+:root[data-theme="dark"] form textarea {
   background: #151d19;
   color: var(--text);
   border-color: var(--input-border);
@@ -1432,7 +1437,7 @@ dialog {
 }
 .invoice-detail-meta {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin: 18px 0;
 }
@@ -1520,6 +1525,9 @@ dialog {
   }
   .invoice-detail-meta {
     grid-template-columns: 1fr 1fr;
+  }
+  .invoice-detail-meta > :last-child {
+    grid-column: 1/-1;
   }
   .invoice-totals,
   .invoice-detail-totals {
@@ -2720,5 +2728,91 @@ body.auth-page {
   }
   .payment-history-wrap td:first-child {
     min-width: 0;
+  }
+}
+
+/* İşletme ayarları ile fatura taraflarının bilgileri */
+.business .avatar {
+  flex-shrink: 0;
+}
+.business > div {
+  min-width: 0;
+}
+.business strong { /* en çok 100 karakterlik ad menüyü itmesin */
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.settings-section {
+  max-width: 680px;
+  margin-top: 28px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.settings-section .form-hint {
+  margin: 8px 0 20px;
+}
+.settings-section .dashboard-feedback {
+  margin: 0;
+}
+form textarea {
+  resize: vertical;
+}
+form [aria-invalid="true"],
+:root[data-theme="dark"] form [aria-invalid="true"] {
+  border-color: #c8423d;
+}
+.form-error:empty {
+  margin: 0;
+}
+.invoice-parties {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.invoice-parties section {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.invoice-parties h3 {
+  margin: 0 0 4px;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 400;
+}
+.invoice-parties p {
+  margin: 4px 0 0;
+  white-space: pre-line; /* adresin satırları korunur */
+}
+.invoice-parties dl {
+  margin: 8px 0 0;
+}
+.invoice-parties dl > div {
+  display: flex;
+  gap: 8px;
+}
+.invoice-parties dt {
+  flex-shrink: 0;
+  color: var(--text-soft);
+}
+.invoice-parties dd {
+  min-width: 0;
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .settings-section {
+    padding: 20px 16px;
+  }
+  .invoice-parties {
+    grid-template-columns: 1fr;
   }
 }

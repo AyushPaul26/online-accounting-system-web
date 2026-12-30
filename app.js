@@ -9,7 +9,7 @@ const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", 
 const timeZone = "Europe/Istanbul";
 const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); // sv-SE: YYYY-AA-GG
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
-let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, customerRequest = null;
+let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, customerRequest = null, companyRequest = null, companySave = null;
 const pageSize = 50; // listelerde sayfa başına kayıt
 const numberText = (value) => new Intl.NumberFormat("tr-TR").format(value);
 const transactionFilters = { q:"search", type:"type-filter", category_id:"category-filter", month:"month-filter" }; // API parametresi: alan
@@ -17,6 +17,7 @@ const customerFilters = { q:"customer-search" };
 const invoiceFilters = { q:"invoice-search", customer_id:"invoice-customer-filter", status:"invoice-status-filter", due_from:"invoice-due-from", due_to:"invoice-due-to" };
 const themeButton = $("theme-toggle");
 $("logout-button").addEventListener("click", async () => {
+ if (!leaveSettings()) return;
  const button = $("logout-button"); button.disabled = true;
  try { await api("/api/auth/logout", { method: "POST" }); sessionStorage.removeItem(reminderClosedKey); location.href = "/giris"; }
  catch (error) { button.disabled = false; notify(error.message); }
@@ -164,7 +165,7 @@ const lists = {
   emptyText:["Henüz müşteri yok","İlk müşterinizi ekleyerek müşteri listenizi oluşturmaya başlayın."], noMatchText:["Eşleşen müşteri bulunamadı","Arama sözcüğünü değiştirmeyi deneyin."] }),
 };
 // Kayıt değişince yalnızca açık ekran yenilenir; ötekiler zaten açılınca yeniden yüklenir.
-const refreshView = () => currentRoute==="dashboard"?loadDashboard():lists[currentRoute].load();
+const refreshView = () => currentRoute==="dashboard"?loadDashboard():lists[currentRoute]?.load();
 function transactionRow(record) {
  const tr = document.createElement("tr"), isIncome = record.type === "income";
  tr.append(cell(record.description),cell(record.category),cell(new Intl.DateTimeFormat("tr-TR").format(new Date(`${record.date}T12:00:00`))));
@@ -176,13 +177,13 @@ function transactionRow(record) {
  }
  tr.append(actions); return tr;
 }
+function showBusinessName(name) { $("business-name").textContent=name; $("business-avatar").textContent=Array.from(name)[0].toLocaleUpperCase("tr-TR"); }
 async function loadProfile() {
  try {
-  const me=await api("/api/auth/me"), name=(me.business_name||"İşletmem").trim()||"İşletmem";
-  $("business-name").textContent=name; $("business-avatar").textContent=(Array.from(name)[0]||"İ").toLocaleUpperCase("tr-TR");
+  const me=await api("/api/auth/me"); showBusinessName((me.business_name||"").trim()||"İşletmem");
   $("password-username").defaultValue=$("recovery-username").defaultValue=me.username; // şifre yöneticisi hesabı tanısın; reset() bu değeri silmez
   setRecoveryState(me.has_recovery_code); $("recovery-reminder").hidden=me.has_recovery_code!==false||sessionStorage.getItem(reminderClosedKey)===me.username;
- } catch (error) { $("business-name").textContent="İşletmem"; $("business-avatar").textContent="İ"; }
+ } catch (error) { showBusinessName("İşletmem"); }
 }
 function setRecoveryState(hasCode) {
  $("recovery-warning").hidden=!hasCode; $("recovery-open").textContent=hasCode?"Kodu yenile":"Kod oluştur"; $("recovery-dialog-title").textContent=hasCode?"Kurtarma kodunu yenile":"Kurtarma kodu oluştur";
@@ -217,11 +218,73 @@ $("type").addEventListener("change",()=>fillCategorySelect($("category"),categor
 for (const id of ["add-button","empty-add"]) $(id).addEventListener("click",()=>openForm());
 for (const id of ["close-dialog","cancel-dialog"]) $(id).addEventListener("click",()=>$ ("transaction-dialog").close());
 
+// Ad, adres ve vergi bilgileri işletme ve müşteri formunda ortaktır. Alanın kimliği önek + API adıdır: company-tax-office ↔ tax_office.
+const companyKeys=["name","address","tax_office","tax_number"], customerKeys=["name","email","phone","address","tax_office","tax_number"];
+const detailField=(prefix,key)=>$(`${prefix}-${key.replace("_","-")}`);
+function setFieldError(field,message) {
+ $(`${field.id}-error`).textContent=message;
+ if (message) field.setAttribute("aria-invalid","true"); else field.removeAttribute("aria-invalid");
+}
+function fillDetails(prefix,keys,record) { // defaultValue kayıtlı değeri tutar; kaydedilmemiş değişiklik onunla bulunur
+ $(`${prefix}-form-error`).textContent="";
+ for (const key of keys) { const field=detailField(prefix,key); field.value=record?.[key]||""; field.defaultValue=field.value; setFieldError(field,""); }
+}
+function readDetails(prefix,keys) { // hata varsa alanında gösterilir, odak ilk hatalı alana gider ve null döner
+ const data=Object.fromEntries(keys.map(key=>[key,detailField(prefix,key).value.trim()])); data.tax_number=data.tax_number.replace(/\s/g,"");
+ const errors={
+  name:data.name?"":prefix==="company"?"İşletme adını girin.":"Ad soyad veya ünvan alanı zorunludur.",
+  address:data.address.split("\n").length>5?"Adres en çok 5 satır olabilir.":"",
+  tax_number:!data.tax_number||/^[0-9]{10,11}$/.test(data.tax_number)?"":"Vergi numarası 10, T.C. kimlik numarası 11 rakamdan oluşmalı.",
+ };
+ $(`${prefix}-form-error`).textContent=""; for (const key of keys) setFieldError(detailField(prefix,key),errors[key]||"");
+ const wrong=keys.find(key=>errors[key]); if (!wrong) return data;
+ detailField(prefix,wrong).focus(); return null;
+}
+// Sunucu hatası alan adı taşımaz: ileti bir alandan söz ediyorsa o alanda, etmiyorsa formun altında gösterilir.
+const detailErrorWords=[["email",/e-posta/i],["phone",/telefon/i],["tax_office",/vergi dairesi/i],["tax_number",/vergi|kimlik/i],["address",/adres/i],["name",/adı/]];
+function showDetailsError(prefix,keys,error) {
+ const key=error.status===400?detailErrorWords.find(([,words])=>words.test(error.message))?.[0]:null;
+ if (keys.includes(key)) { setFieldError(detailField(prefix,key),error.message); detailField(prefix,key).focus(); } else $(`${prefix}-form-error`).textContent=error.message;
+}
+for (const [prefix,keys] of [["company",companyKeys],["customer",customerKeys]]) for (const key of keys) detailField(prefix,key).addEventListener("input",event=>setFieldError(event.currentTarget,""));
+
+// İşletme Ayarları. Sayfaya eklenen her bölümün input ve textarea alanları kaydedilmemiş değişiklik uyarısına kendiliğinden girer.
+const settingsDirty=()=>[...$("view-settings").querySelectorAll("input,textarea")].some(field=>field.value!==field.defaultValue);
+function leaveSettings() { // kullanıcı kalmak isterse false
+ if (!settingsDirty()) return true;
+ if (!confirm("Kaydetmediğiniz değişiklikler var.\nSayfadan ayrılırsanız bu değişiklikler kaybolur. Ayrılmak istiyor musunuz?")) return false;
+ $("view-settings").querySelectorAll("form").forEach(form=>form.reset()); return true;
+}
+window.addEventListener("beforeunload",event=>{ if (settingsDirty()) warnBeforeLeaving(event); });
+async function loadCompany() { // form yalnızca kayıtlı bilgiler gelince görünür; boş form kaydedilip bilgiler silinemez
+ const request=new AbortController(), feedback=$("company-feedback"); companyRequest?.abort(); companyRequest=request;
+ $("company-form").hidden=true; feedback.hidden=false; feedback.className="dashboard-feedback is-loading"; $("company-feedback-text").textContent="İşletme bilgileri yükleniyor…"; $("company-retry").hidden=true;
+ try {
+  await companySave; const company=await api("/api/business",{signal:request.signal}); if (request.signal.aborted) return; // yoldaki kayıt bitmeden okunan bilgi eski olurdu
+  fillDetails("company",companyKeys,company); $("company-form").hidden=false; feedback.hidden=true;
+ } catch (error) {
+  if (request.signal.aborted) return;
+  feedback.className="dashboard-feedback is-error"; $("company-feedback-text").textContent=`İşletme bilgileri yüklenemedi: ${error.message}`; $("company-retry").hidden=false;
+ }
+}
+$("company-retry").addEventListener("click",async()=>{ await loadCompany(); if (document.activeElement===document.body) ($("company-form").hidden?$("company-retry"):$("company-name")).focus(); });
+$("company-form").addEventListener("submit",async event=>{
+ event.preventDefault(); const button=$("company-save"); if (button.disabled) return;
+ const data=readDetails("company",companyKeys); if (!data) return;
+ const setBusy=busy=>{ button.disabled=busy; button.textContent=busy?"Kaydediliyor…":"Değişiklikleri kaydet"; for (const key of companyKeys) detailField("company",key).readOnly=busy; };
+ let saved,failure; setBusy(true);
+ companySave=api("/api/business",{method:"PUT",body:JSON.stringify(data)}).then(result=>{ saved=result; },error=>{ failure=error; }); await companySave;
+ setBusy(false); if (currentRoute==="settings"&&document.activeElement===document.body) button.focus();
+ if (saved) { fillDetails("company",companyKeys,saved); showBusinessName(saved.name); notify("İşletme bilgileri kaydedildi."); }
+ else if (currentRoute==="settings") showDetailsError("company",companyKeys,failure); else notify(`İşletme bilgileri kaydedilemedi: ${failure.message}`);
+});
+
 const pages = {
  dashboard: { title:"Özet Paneli", eyebrow:"GENEL BAKIŞ", subtitle:"İşletmenizin mali durumunu tek ekranda görüntüleyin." },
  transactions: { title:"Gelir-Giderler", eyebrow:"MALİ HAREKETLER", subtitle:"İşletmenizin gelir ve gider kayıtlarını yönetin." },
  invoices: { title:"Faturalar", eyebrow:"SATIŞ VE TAHSİLAT", subtitle:"Fatura ve tahsilat işlemlerinizi takip edin." },
  customers: { title:"Müşteriler", eyebrow:"MÜŞTERİ YÖNETİMİ", subtitle:"Müşteri bilgilerinizi tek yerde düzenleyin." },
+ settings: { title:"İşletme Ayarları", eyebrow:"AYARLAR", subtitle:"İşletmenize ait bilgileri düzenleyin." },
 };
 const sidebar = $("sidebar"), sidebarToggle = $("sidebar-toggle"), sidebarBackdrop = $("sidebar-backdrop");
 function closeSidebar() { sidebar.classList.remove("open"); document.body.classList.remove("sidebar-open"); sidebarBackdrop.hidden=true; sidebarToggle.setAttribute("aria-expanded","false"); sidebarToggle.setAttribute("aria-label","Menüyü aç"); }
@@ -229,6 +292,7 @@ function openSidebar() { sidebar.classList.add("open"); document.body.classList.
 function renderRoute() {
  let route=location.hash.slice(1);
  if (!pages[route]) { route="dashboard"; history.replaceState(null,"",`${location.pathname}${location.search}#${route}`); }
+ if (currentRoute==="settings"&&route!=="settings"&&!leaveSettings()) { history.replaceState(null,"",`${location.pathname}${location.search}#settings`); return; }
  const page=pages[route];
  document.querySelectorAll("[data-view]").forEach(view=>{view.hidden=view.dataset.view!==route;});
  document.querySelectorAll("[data-route]").forEach(link=>{const active=link.dataset.route===route;link.classList.toggle("active",active);if(active)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");});
@@ -237,6 +301,7 @@ function renderRoute() {
  if(route==="dashboard"&&currentRoute!=="dashboard")loadDashboard();
  if(lists[route]&&currentRoute!==route)lists[route].load();
  if(route==="invoices"&&currentRoute!=="invoices")loadCustomerOptions();
+ if(route==="settings"&&currentRoute!=="settings")loadCompany();
  if(route==="transactions"&&currentRoute!=="transactions")loadCategories();
  currentRoute=route;
  closeSidebar();
@@ -286,11 +351,10 @@ async function loadCustomerOptions() {
 }
 
 function openCustomerDialog(customer=null) {
- $("customer-form").reset(); editingCustomerId=customer?.id||null;
+ fillDetails("customer",customerKeys,customer); editingCustomerId=customer?.id||null;
  $("customer-dialog-title").textContent=customer?"Müşteriyi düzenle":"Yeni müşteri ekle";
  $("customer-save-button").textContent=customer?"Değişiklikleri kaydet":"Müşteriyi kaydet";
- $("customer-name").value=customer?.name||""; $("customer-email").value=customer?.email||""; $("customer-phone").value=customer?.phone||"";
- $("customer-form-error").textContent=""; $("customer-dialog").showModal(); $("customer-name").focus();
+ $("customer-dialog").showModal(); $("customer-name").focus();
 }
 
 function openCustomerDeleteDialog(customer) {
@@ -301,14 +365,12 @@ function openCustomerDeleteDialog(customer) {
 for(const id of ["customer-add-button","customer-empty-add"])$(id).addEventListener("click",()=>openCustomerDialog());
 for(const id of ["customer-close-dialog","customer-cancel-dialog"])$(id).addEventListener("click",()=>$("customer-dialog").close());
 $("customer-form").addEventListener("submit",async event=>{
- event.preventDefault(); $("customer-form-error").textContent="";
- const payload={name:$("customer-name").value.trim(),email:$("customer-email").value.trim(),phone:$("customer-phone").value.trim()};
- if(!payload.name){$("customer-form-error").textContent="Ad soyad veya ünvan alanı zorunludur.";$("customer-name").focus();return;}
+ event.preventDefault(); const payload=readDetails("customer",customerKeys); if(!payload)return;
  const button=$("customer-save-button"); button.disabled=true; button.textContent="Kaydediliyor…";
  try{
   await api(editingCustomerId?`/api/customers/${editingCustomerId}`:"/api/customers",{method:editingCustomerId?"PUT":"POST",body:JSON.stringify(payload)});
   $("customer-dialog").close(); notify(editingCustomerId?"Müşteri güncellendi.":"Müşteri eklendi."); refreshView(); loadCustomerOptions();
- }catch(error){$("customer-form-error").textContent=error.message;}
+ }catch(error){showDetailsError("customer",customerKeys,error);}
  finally{button.disabled=false;button.textContent=editingCustomerId?"Değişiklikleri kaydet":"Müşteriyi kaydet";}
 });
 $("customer-delete-close").addEventListener("click",()=>$("customer-delete-dialog").close());
@@ -397,13 +459,22 @@ async function openInvoiceDialog(invoice=null){
  $("invoice-save-button").textContent=invoice?"Değişiklikleri kaydet":"Faturayı kaydet";
  $("invoice-form-error").textContent=""; $("invoice-dialog").showModal();
 }
+function invoiceParty(title,party){ // satıcı veya müşteri; boş bilginin etiketi de yazılmaz
+ const box=document.createElement("section"),heading=document.createElement("h3"),name=document.createElement("strong"),details=document.createElement("dl");
+ heading.textContent=title;name.textContent=party.name;box.append(heading,name);
+ if(party.address){const address=document.createElement("p");address.textContent=party.address;box.append(address);}
+ for(const [label,value] of [["Vergi dairesi",party.tax_office],[party.tax_number?.length===11?"T.C. Kimlik No":"VKN",party.tax_number],["E-posta",party.email],["Telefon",party.phone]])if(value){const line=document.createElement("div"),term=document.createElement("dt"),text=document.createElement("dd");term.textContent=label;text.textContent=value;line.append(term,text);details.append(line);}
+ if(details.childElementCount)box.append(details);
+ return box;
+}
 async function openInvoiceDetail(invoiceId){
  $("invoice-detail-title").textContent="Fatura yükleniyor…"; $("invoice-detail-body").replaceChildren(); if(!$("invoice-detail-dialog").open)$("invoice-detail-dialog").showModal();
  try{
   const invoice=await api(`/api/invoices/${invoiceId}`); $("invoice-detail-title").textContent=invoice.invoice_number;
   const body=$("invoice-detail-body"), meta=document.createElement("div"); meta.className="invoice-detail-meta";
-  for(const [label,value] of [["Müşteri",invoice.customer_name],["Düzenleme tarihi",formatDate(invoice.issue_date)],["Vade tarihi",formatDate(invoice.due_date)],["Durum",invoiceDisplayStatusLabel(invoice)]]){const item=document.createElement("div"),caption=document.createElement("small"),text=document.createElement("strong");caption.textContent=label;text.textContent=value;item.append(caption,text);meta.append(item);}
-  body.append(meta); const tableWrap=document.createElement("div"); tableWrap.className="table-wrap invoice-detail-table-wrap"; const table=document.createElement("table"); table.innerHTML="<thead><tr><th>AÇIKLAMA</th><th class=amount-cell>MİKTAR</th><th class=amount-cell>BİRİM FİYAT</th><th class=amount-cell>TOPLAM</th></tr></thead>"; const tbody=document.createElement("tbody");
+  for(const [label,value] of [["Düzenleme tarihi",formatDate(invoice.issue_date)],["Vade tarihi",formatDate(invoice.due_date)],["Durum",invoiceDisplayStatusLabel(invoice)]]){const item=document.createElement("div"),caption=document.createElement("small"),text=document.createElement("strong");caption.textContent=label;text.textContent=value;item.append(caption,text);meta.append(item);}
+  const parties=document.createElement("div");parties.className="invoice-parties";parties.append(invoiceParty("Satıcı",invoice.seller),invoiceParty("Müşteri",invoice.customer));
+  body.append(parties,meta); const tableWrap=document.createElement("div"); tableWrap.className="table-wrap invoice-detail-table-wrap"; const table=document.createElement("table"); table.innerHTML="<thead><tr><th>AÇIKLAMA</th><th class=amount-cell>MİKTAR</th><th class=amount-cell>BİRİM FİYAT</th><th class=amount-cell>TOPLAM</th></tr></thead>"; const tbody=document.createElement("tbody");
   const subtotal=invoice.subtotal_cents,vatCents=invoice.vat_cents,vatLabel=`KDV (%${invoice.vat_rate})`;
   for(const item of invoice.items){const row=document.createElement("tr");row.append(cell(item.description),cell(String(item.quantity),"amount-cell"),cell(currency(item.unit_amount_cents),"amount-cell"),cell(currency(item.total_cents),"amount-cell"));tbody.append(row);}
   table.append(tbody);prepareCardTable(table);tableWrap.append(table);body.append(tableWrap);
