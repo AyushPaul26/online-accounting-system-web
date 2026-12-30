@@ -255,9 +255,15 @@ def old_schema(version):
         return shorter
 
     rate_line = "    vat_rate INTEGER NOT NULL DEFAULT 0 CHECK (vat_rate IN (0, 1, 10, 20)),\n"
-    schema = without(SCHEMA, r"^ +cancelled_at .*\n")
-    schema = without(schema, r"^CREATE TABLE IF NOT EXISTS invoice_refunds \((.*\n)+?\);\n")
-    schema = without(schema, r"^CREATE INDEX IF NOT EXISTS idx_invoice_refunds_invoice\n.*\n")
+    schema = without(SCHEMA, r"^    (created|updated)_by .*\n")
+    schema = without(schema, r"^CREATE TABLE IF NOT EXISTS business_(members|invites) \((.*\n)+?\);\n")
+    schema = without(schema, r"^CREATE INDEX IF NOT EXISTS idx_business_members_user .*\n")
+    schema = without(schema, r"^    business_id INTEGER REFERENCES businesses\(id\) ON DELETE SET NULL,.*\n",
+                     "    business_id INTEGER NOT NULL UNIQUE REFERENCES businesses(id) ON DELETE CASCADE,\n")
+    if version < 10:
+        schema = without(schema, r"^ +cancelled_at .*\n")
+        schema = without(schema, r"^CREATE TABLE IF NOT EXISTS invoice_refunds \((.*\n)+?\);\n")
+        schema = without(schema, r"^CREATE INDEX IF NOT EXISTS idx_invoice_refunds_invoice\n.*\n")
     if version < 9:
         schema = without(schema, r"^ +invoice_prefix .*\n")
         schema = without(schema, r"^CREATE TABLE IF NOT EXISTS invoice_counters \((.*\n)+?\);\n")
@@ -295,7 +301,7 @@ class FailingConnection(sqlite3.Connection):
 
 
 class MigrationTests(unittest.TestCase):
-    VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+    VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -402,7 +408,8 @@ class MigrationTests(unittest.TestCase):
                 with self.assertRaises(sqlite3.IntegrityError):
                     connection.execute("INSERT INTO invoice_items (invoice_id, description, unit_amount_cents, vat_rate) "
                                        "VALUES (1, 'X', 1, 18)")
-            for table in ("businesses", "invoices", "invoice_items", "invoice_counters", "invoice_refunds"):
+            for table in ("businesses", "invoices", "invoice_items", "invoice_counters", "invoice_refunds", "users",
+                          "business_members", "business_invites", "transactions", "customers", "invoice_payments"):
                 with self.subTest(version=version, table=table):
                     self.assertEqual(self.columns(path, table), self.columns(new, table))
         self.assertNotIn("vat_rate", [column[0] for column in self.columns(new, "invoices")])
@@ -423,7 +430,7 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(*items)
 
     def test_interrupted_migration_changes_nothing_and_can_be_repeated(self):
-        for version in (1, 2, 6, 7, 8, 9):
+        for version in (1, 2, 6, 7, 8, 9, 10):
             # Oturum anahtarları rastgeledir; kullanıcısız veritabanı her seferinde aynı sonucu verir.
             path, _ = self.make_database(version, invoices=12, with_user=False)
             before = self.dump(path)

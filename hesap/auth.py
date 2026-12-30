@@ -4,11 +4,15 @@ import re
 import secrets
 import sqlite3
 
-from flask import Blueprint, current_app, jsonify, request, session
+from flask import Blueprint, current_app, g, jsonify, request, session
 
-from database.init_db import DEMO_PASSWORD, check_password, hash_password, starter_categories
-from hesap.db import db
-from hesap.security import login_required, rate_limit_auth, start_session
+from database.init_db import DEMO_PASSWORD, check_password, hash_password
+from hesap.codes import new_code, normalize_code
+from hesap.db import db, lock_for_write
+from hesap.members import (
+    INVITE_ERROR, add_member, create_business, find_invite, is_shared, load_businesses, open_business, use_invite,
+)
+from hesap.security import account_required, rate_limit_auth, start_session
 
 
 bp = Blueprint("auth", __name__)
@@ -27,20 +31,9 @@ def password_rule_error(password):
     return None
 
 
-RECOVERY_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32: I, L, O ve U yok
 # Kodu olmayan veya bilinmeyen kullanıcıda da aynı süre hash hesaplansın diye; hiçbir kodla eşleşmez.
 DUMMY_HASH = f"pbkdf2_sha256$260000${'0' * 32}${'0' * 64}"
 DEMO_BLOCKED_MESSAGE = "Varsayılan şifreli demo hesabı üretim modunda kullanılamaz."
-
-
-def new_recovery_code():
-    """Random 80-bit code as shown to the user: XXXX-XXXX-XXXX-XXXX."""
-    return "-".join("".join(secrets.choice(RECOVERY_CODE_ALPHABET) for _ in range(4)) for _ in range(4))
-
-
-def normalize_recovery_code(text):
-    """Form that is hashed: ignores case, spaces and dashes, and accepts O as 0 and I/L as 1."""
-    return re.sub(r"[\s-]", "", text).upper().translate(str.maketrans("OIL", "011"))
 
 
 def recovery_code_response(status=200, **fields):
@@ -68,14 +61,17 @@ def login():
         return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
     with db() as connection:
         user = connection.execute(
-            "SELECT id AS user_id, username, password_hash, business_id, session_key FROM users WHERE username=?",
+            "SELECT id AS user_id, username, password_hash, session_key FROM users WHERE username=?",
             (username_for_query(username),),
         ).fetchone()
     if not user or not check_password(user["password_hash"], password):
         return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
     if current_app.config["HTTPS_MODE"] and password == DEMO_PASSWORD:
         return jsonify(error=DEMO_BLOCKED_MESSAGE), 403
-    start_session(user)
+    with db() as connection:
+        lock_for_write(connection)
+        business_id = open_business(connection, user["user_id"])
+    start_session({**dict(user), "business_id": business_id})
     return jsonify(username=user["username"])
 
 
@@ -94,32 +90,37 @@ def register():
     rule_error = password_rule_error(password)
     if rule_error:
         return jsonify(error=rule_error), 400
-    code = new_recovery_code()
+    invite_code = data.get("invite_code")
+    invited = invite_code is not None and not (isinstance(invite_code, str) and not invite_code.strip())
+    code = new_code()
     # Yavaş PBKDF2 hesapları yazma kilidi alınmadan önce yapılır.
-    password_hash, code_hash = hash_password(password), hash_password(normalize_recovery_code(code))
+    password_hash, code_hash = hash_password(password), hash_password(normalize_code(code))
     try:
         with db() as connection:
-            cursor = connection.execute("INSERT INTO businesses (name) VALUES (?)", (f"{username} işletmesi",))
-            business_id = cursor.lastrowid
-            connection.execute(
+            lock_for_write(connection)
+            invite = find_invite(connection, invite_code) if invited else None
+            if invited and invite is None:
+                return jsonify(error=INVITE_ERROR), 400
+            business_id = invite["business_id"] if invite else create_business(connection, username)
+            session_key = secrets.token_hex(16)
+            user_id = connection.execute(
                 "INSERT INTO users (username, password_hash, business_id, session_key, recovery_code_hash) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (username, password_hash, business_id, secrets.token_hex(16), code_hash),
-            )
-            starter_categories(connection, business_id)
-            user = connection.execute(
-                "SELECT id AS user_id, username, business_id, session_key FROM users WHERE business_id=?",
-                (business_id,),
-            ).fetchone()
+                (username, password_hash, business_id, session_key, code_hash),
+            ).lastrowid
+            if invite:
+                use_invite(connection, invite, user_id)
+            else:
+                add_member(connection, business_id, user_id, "admin")
     except sqlite3.IntegrityError:
         return jsonify(error="Bu kullanıcı adı zaten kullanılıyor."), 409
-    start_session(user)
+    start_session({"user_id": user_id, "username": username, "business_id": business_id, "session_key": session_key})
     return recovery_code_response(
         201, username=username, recovery_code=code, message="Kayıt başarılı. Hesabınız açılıyor…")
 
 
 @bp.post("/api/auth/password")
-@login_required
+@account_required
 @rate_limit_auth
 def change_password():
     """Change the password and close every other session of this user."""
@@ -134,10 +135,10 @@ def change_password():
         return jsonify(error=rule_error), 400
     if new == current:
         return jsonify(error="Yeni şifre mevcut şifreden farklı olmalıdır."), 400
-    owner = (session["user_id"], session["business_id"])
+    user_id = session["user_id"]
     with db() as connection:
         user = connection.execute(
-            "SELECT password_hash FROM users WHERE id = ? AND business_id = ?", owner
+            "SELECT password_hash FROM users WHERE id = ?", (user_id,)
         ).fetchone()
     # Yavaş PBKDF2 hesapları bağlantı kapalıyken yapılır; yazma kilidi tutulmaz.
     if not user or not check_password(user["password_hash"], current):
@@ -147,8 +148,8 @@ def change_password():
         # Eski hash koşulu: bu arada şifre değiştiyse doğrulanan şifre artık geçerli değildir.
         changed = connection.execute(
             "UPDATE users SET password_hash = ?, session_key = ? "
-            "WHERE id = ? AND business_id = ? AND password_hash = ?",
-            (new_hash, session_key, *owner, user["password_hash"]),
+            "WHERE id = ? AND password_hash = ?",
+            (new_hash, session_key, user_id, user["password_hash"]),
         ).rowcount
     if not changed:
         return jsonify(error="Mevcut şifre hatalı."), 403
@@ -157,7 +158,7 @@ def change_password():
 
 
 @bp.post("/api/auth/recovery-code")
-@login_required
+@account_required
 @rate_limit_auth
 def create_recovery_code():
     """Create the user's recovery code, replacing the previous one."""
@@ -167,25 +168,25 @@ def create_recovery_code():
     current = data.get("current_password")
     if not isinstance(current, str):
         return jsonify(error="Mevcut şifre gerekli."), 400
-    owner = (session["user_id"], session["business_id"])
+    user_id = session["user_id"]
     with db() as connection:
         user = connection.execute(
-            "SELECT password_hash, recovery_code_hash FROM users WHERE id = ? AND business_id = ?", owner
+            "SELECT password_hash, recovery_code_hash FROM users WHERE id = ?", (user_id,)
         ).fetchone()
     if not user or not check_password(user["password_hash"], current):
         return jsonify(error="Mevcut şifre hatalı."), 403
-    code = new_recovery_code()
-    code_hash = hash_password(normalize_recovery_code(code))
+    code = new_code()
+    code_hash = hash_password(normalize_code(code))
     with db() as connection:
         # Eski değer koşulları: araya giren başka bir istek varsa geçersiz bir kod döndürülmez.
         changed = connection.execute(
             "UPDATE users SET recovery_code_hash = ? "
-            "WHERE id = ? AND business_id = ? AND password_hash = ? AND recovery_code_hash IS ?",
-            (code_hash, *owner, user["password_hash"], user["recovery_code_hash"]),
+            "WHERE id = ? AND password_hash = ? AND recovery_code_hash IS ?",
+            (code_hash, user_id, user["password_hash"], user["recovery_code_hash"]),
         ).rowcount
         password_is_current = changed or connection.execute(
-            "SELECT 1 FROM users WHERE id = ? AND business_id = ? AND password_hash = ?",
-            (*owner, user["password_hash"]),
+            "SELECT 1 FROM users WHERE id = ? AND password_hash = ?",
+            (user_id, user["password_hash"]),
         ).fetchone()
     if not password_is_current:
         return jsonify(error="Mevcut şifre hatalı."), 403
@@ -216,27 +217,28 @@ def recover_account():
     wrong = jsonify(error="Kullanıcı adı veya kurtarma kodu hatalı."), 403
     with db() as connection:
         user = connection.execute(
-            "SELECT id, username, business_id, password_hash, recovery_code_hash FROM users WHERE username = ?",
+            "SELECT id, username, password_hash, recovery_code_hash FROM users WHERE username = ?",
             (username_for_query(username),),
         ).fetchone()
     stored_hash = user["recovery_code_hash"] if user else None
-    if not check_password(stored_hash or DUMMY_HASH, normalize_recovery_code(code)) or not stored_hash:
+    if not check_password(stored_hash or DUMMY_HASH, normalize_code(code)) or not stored_hash:
         return wrong
     if current_app.config["HTTPS_MODE"] and check_password(user["password_hash"], DEMO_PASSWORD):
         return jsonify(error=DEMO_BLOCKED_MESSAGE), 403
-    next_code, session_key = new_recovery_code(), secrets.token_hex(16)
-    new_hash, next_code_hash = hash_password(new), hash_password(normalize_recovery_code(next_code))
+    next_code, session_key = new_code(), secrets.token_hex(16)
+    new_hash, next_code_hash = hash_password(new), hash_password(normalize_code(next_code))
     with db() as connection:
         # Eski özet koşulu: aynı kod aynı anda ikinci kez kullanılamaz.
         changed = connection.execute(
             "UPDATE users SET password_hash = ?, recovery_code_hash = ?, session_key = ? "
-            "WHERE id = ? AND business_id = ? AND recovery_code_hash = ?",
-            (new_hash, next_code_hash, session_key, user["id"], user["business_id"], stored_hash),
+            "WHERE id = ? AND recovery_code_hash = ?",
+            (new_hash, next_code_hash, session_key, user["id"], stored_hash),
         ).rowcount
-    if not changed:
-        return wrong
+        if not changed:
+            return wrong
+        business_id = open_business(connection, user["id"])
     start_session({"user_id": user["id"], "username": user["username"],
-                   "business_id": user["business_id"], "session_key": session_key})
+                   "business_id": business_id, "session_key": session_key})
     return recovery_code_response(
         username=user["username"], recovery_code=next_code,
         message="Şifreniz yenilendi. Yeni kurtarma kodunuzu saklayın.")
@@ -249,17 +251,22 @@ def logout():
 
 
 @bp.get("/api/auth/me")
-@login_required
+@account_required
 def current_user():
-    """Signed-in user, their own business name (shown in the sidebar) and whether they have a recovery code."""
+    """Signed-in user, the open business with the user's role in it, and all their businesses."""
+    user_id, business_id = session["user_id"], session["business_id"]
     with db() as connection:
-        row = connection.execute(
-            "SELECT b.name, u.recovery_code_hash IS NOT NULL AS has_recovery_code "
-            "FROM businesses b JOIN users u ON u.business_id = b.id WHERE b.id = ? AND u.id = ?",
-            (session["business_id"], session["user_id"]),
+        user = connection.execute(
+            "SELECT username, recovery_code_hash IS NOT NULL AS has_recovery_code FROM users WHERE id = ?", (user_id,)
         ).fetchone()
+        businesses = load_businesses(connection, user_id)
+        shared = is_shared(connection, business_id, user_id)
     return jsonify(
-        username=session.get("username", ""),
-        business_name=row["name"] if row else "İşletmem",
-        has_recovery_code=bool(row and row["has_recovery_code"]),
+        username=user["username"],
+        business_id=business_id,
+        business_name=next((row["name"] for row in businesses if row["id"] == business_id), "İşletmem"),
+        role=g.role,
+        is_shared=shared,
+        businesses=businesses,
+        has_recovery_code=bool(user["has_recovery_code"]),
     )

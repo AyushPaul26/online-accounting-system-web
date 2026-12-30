@@ -20,6 +20,7 @@ from database import init_db
 from database.init_db import hash_password, migrate_schema
 import server
 from tests.helpers import renumber
+from tests.test_line_vat import old_schema
 
 
 class SecurityHardeningTestCase(unittest.TestCase):
@@ -130,6 +131,7 @@ class SessionBindingTests(unittest.TestCase):
     def test_cookie_of_deleted_business_cannot_reach_the_business_reusing_its_id(self):
         old = self.register("eski_kullanici")
         old_ids = self.execute("SELECT id, business_id FROM users")
+        self.execute("DELETE FROM users")
         self.execute("DELETE FROM businesses")
         new = self.register("yeni_kullanici")
         self.assertEqual(self.execute("SELECT id, business_id FROM users"), old_ids, "senaryo kimliğin yeniden verilmesini gerektirir")
@@ -140,7 +142,7 @@ class SessionBindingTests(unittest.TestCase):
 
     def test_cookie_of_deleted_user_gets_401_on_write(self):
         client = self.register("silinecek")
-        self.execute("DELETE FROM businesses")
+        self.execute("DELETE FROM users")
         self.assertEqual(client.post("/api/customers", json={"name": "Müşteri"}).status_code, 401)
         self.assert_signed_out(client)
 
@@ -174,13 +176,10 @@ class SessionBindingTests(unittest.TestCase):
         login_page.close()
 
     def test_old_database_is_migrated_without_losing_users(self):
-        schema = (ROOT_DIR / "database" / "schema.sql").read_text(encoding="utf-8")
-        self.assertIn("session_key", schema)
-        old_schema = "\n".join(line for line in schema.splitlines() if "session_key" not in line)
         server.DB_PATH = Path(self.tmp.name) / "eski.db"
         conn = sqlite3.connect(server.DB_PATH)
         try:
-            conn.executescript(old_schema)
+            conn.executescript(old_schema(2))
             for number in (1, 2):
                 conn.execute("INSERT INTO businesses (id, name) VALUES (?, ?)", (number, f"İşletme {number}"))
                 conn.execute(

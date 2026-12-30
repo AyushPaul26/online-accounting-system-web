@@ -6,7 +6,7 @@ from flask import Blueprint, jsonify, request, session
 
 from hesap.billing import has_control_characters, validate_billing_details
 from hesap.db import db
-from hesap.security import login_required
+from hesap.security import admin_required, login_required
 
 
 bp = Blueprint("business", __name__)
@@ -42,7 +42,7 @@ def get_business():
 
 
 @bp.put("/api/business")
-@login_required
+@admin_required
 def update_business():
     try:
         details = validate_business(request.get_json(silent=True))

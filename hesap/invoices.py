@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify, request, session
 
 from hesap.billing import load_parties, store_parties
 from hesap.dates import today_local, validate_date, validate_month
-from hesap.db import MAX_INTEGER, db, lock_for_write, search_key, search_pattern
+from hesap.db import MAX_INTEGER, author_columns, db, lock_for_write, search_key, search_pattern
 from hesap.pagination import load_list, requested_page
 from hesap.pdf import fmt_tl
 from hesap.security import login_required
@@ -44,7 +44,7 @@ INVOICE_BALANCE_SQL = (
 )
 # as_invoice_summary bu sorgunun satırlarını bekler; WHERE ve sıralama kullanan yerde eklenir.
 INVOICE_COLUMNS = f"""i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-           i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at, i.cancelled_at,
+           i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at, i.cancelled_at, {author_columns('i')},
            {INVOICE_BALANCE_SQL}"""
 INVOICE_TABLES = """
     FROM invoices i
@@ -125,11 +125,13 @@ def load_invoice(connection, invoice_id, business_id):
     """, (invoice_id,)).fetchall()
     vat_groups = connection.execute(_VAT_BREAKDOWN_SELECT, (invoice_id,)).fetchall()
     payments = connection.execute("""
-        SELECT id, amount_cents, payment_date, transaction_id, created_at
+        SELECT id, amount_cents, payment_date, transaction_id, created_at,
+               (SELECT username FROM users WHERE id = created_by) AS created_by
         FROM invoice_payments WHERE invoice_id = ? ORDER BY payment_date ASC, id ASC
     """, (invoice_id,)).fetchall()
     refunds = connection.execute("""
-        SELECT id, amount_cents, refund_date, transaction_id, created_at
+        SELECT id, amount_cents, refund_date, transaction_id, created_at,
+               (SELECT username FROM users WHERE id = created_by) AS created_by
         FROM invoice_refunds WHERE invoice_id = ? ORDER BY refund_date ASC, id ASC
     """, (invoice_id,)).fetchall()
     return row, items, vat_groups, payments, refunds, load_parties(connection, invoice_id)
@@ -159,6 +161,8 @@ def as_invoice_summary(row):
         "remaining_cents": remaining_cents,
         "is_overdue": is_overdue,
         "created_at": row["created_at"],
+        "created_by": row["created_by"],
+        "updated_by": row["updated_by"],
         "cancelled_at": row["cancelled_at"],
     }
 
@@ -188,6 +192,7 @@ def as_invoice_detail(row, items, vat_groups, payments, refunds, parties):
             "payment_date": p["payment_date"],
             "transaction_id": p["transaction_id"],
             "created_at": p["created_at"],
+            "created_by": p["created_by"],
         }
         for p in payments
     ]
@@ -329,9 +334,9 @@ def create_invoice():
             # 2. Fatura ve kalemlerini transaction içinde kaydet
             inv_num = next_invoice_number(connection, business_id, issue_date)
             cursor = connection.execute("""
-                INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status)
-                VALUES (?, ?, ?, ?, ?, 'unpaid')
-            """, (business_id, customer_id, inv_num, issue_date, due_date))
+                INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status, created_by)
+                VALUES (?, ?, ?, ?, ?, 'unpaid', ?)
+            """, (business_id, customer_id, inv_num, issue_date, due_date, session["user_id"]))
             invoice_id = cursor.lastrowid
 
             connection.executemany("""
@@ -379,10 +384,10 @@ def update_invoice(invoice_id):
 
             # Güncelle (numara, düzenleme yılı değişse de aynı kalır)
             connection.execute("""
-                UPDATE invoices 
-                SET customer_id = ?, issue_date = ?, due_date = ?
+                UPDATE invoices
+                SET customer_id = ?, issue_date = ?, due_date = ?, updated_by = ?
                 WHERE id = ? AND business_id = ?
-            """, (customer_id, issue_date, due_date, invoice_id, business_id))
+            """, (customer_id, issue_date, due_date, session["user_id"], invoice_id, business_id))
 
             # Kalemleri güncelle
             connection.execute("DELETE FROM invoice_items WHERE invoice_id = ?", (invoice_id,))
@@ -428,8 +433,9 @@ def cancel_invoice(invoice_id):
         if refundable:
             add_refund(connection, invoice, business_id, refundable, today_local().isoformat())
         connection.execute("""
-            UPDATE invoices SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP WHERE id = ? AND business_id = ?
-        """, (invoice_id, business_id))
+            UPDATE invoices SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP, updated_by = ?
+            WHERE id = ? AND business_id = ?
+        """, (session["user_id"], invoice_id, business_id))
     message = f"Fatura iptal edildi; {fmt_tl(refundable)} iade gider olarak işlendi." if refundable else "Fatura iptal edildi."
     return jsonify(id=invoice_id, status="cancelled", refund_cents=refundable, message=message)
 
@@ -520,15 +526,15 @@ def create_invoice_payment(invoice_id):
 
         tx_desc = f"Tahsilat: #{inv['invoice_number']} - {inv['customer_name']}"
         tx_cursor = connection.execute("""
-            INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description)
-            VALUES (?, ?, 'income', ?, ?, ?)
-        """, (business_id, income_category_id, amount_cents, payment_date, tx_desc))
+            INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description, created_by)
+            VALUES (?, ?, 'income', ?, ?, ?, ?)
+        """, (business_id, income_category_id, amount_cents, payment_date, tx_desc, session["user_id"]))
         transaction_id = tx_cursor.lastrowid
 
         p_cursor = connection.execute("""
-            INSERT INTO invoice_payments (business_id, invoice_id, amount_cents, payment_date, transaction_id)
-            VALUES (?, ?, ?, ?, ?)
-        """, (business_id, invoice_id, amount_cents, payment_date, transaction_id))
+            INSERT INTO invoice_payments (business_id, invoice_id, amount_cents, payment_date, transaction_id, created_by)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (business_id, invoice_id, amount_cents, payment_date, transaction_id, session["user_id"]))
         payment_id = p_cursor.lastrowid
 
         new_paid_total = inv["paid_cents"] + amount_cents
@@ -617,14 +623,14 @@ def refund_category(connection, business_id):
 def add_refund(connection, invoice, business_id, amount_cents, refund_date):
     """Store a refund and its expense record; return (refund id, transaction id)."""
     transaction_id = connection.execute("""
-        INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description)
-        VALUES (?, ?, 'expense', ?, ?, ?)
+        INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description, created_by)
+        VALUES (?, ?, 'expense', ?, ?, ?, ?)
     """, (business_id, refund_category(connection, business_id), amount_cents, refund_date,
-          f"İade: #{invoice['invoice_number']} - {invoice['customer_name']}")).lastrowid
+          f"İade: #{invoice['invoice_number']} - {invoice['customer_name']}", session["user_id"])).lastrowid
     refund_id = connection.execute("""
-        INSERT INTO invoice_refunds (business_id, invoice_id, amount_cents, refund_date, transaction_id)
-        VALUES (?, ?, ?, ?, ?)
-    """, (business_id, invoice["id"], amount_cents, refund_date, transaction_id)).lastrowid
+        INSERT INTO invoice_refunds (business_id, invoice_id, amount_cents, refund_date, transaction_id, created_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (business_id, invoice["id"], amount_cents, refund_date, transaction_id, session["user_id"])).lastrowid
     return refund_id, transaction_id
 
 

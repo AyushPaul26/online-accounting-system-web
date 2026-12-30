@@ -7,7 +7,8 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Kullanıcı adı ve şifreyle kayıt olma, giriş yapma ve oturumu kapatma.
 - Mevcut şifreyi doğrulayarak şifre değiştirme; kullanıcının diğer cihazlardaki oturumları kapanır.
 - Şifre unutulduğunda tek kullanımlık kurtarma koduyla yeni şifre belirleme.
-- Her kullanıcı için ayrı işletme (`business_id`) ve izole muhasebe verileri.
+- İşletmeler arasında izole muhasebe verileri (`business_id`); bir işletmede birden çok kullanıcı, bir kullanıcıda birden çok işletme.
+- Davet koduyla üye ekleme ve üç rol: yönetici, düzenleyici, salt okunur. Kayıtlarda ekleyen ve son değiştiren görünür.
 - Şifrelerin PBKDF2-SHA256 ile hash'lenerek saklanması.
 - Gelir ve gider ekleme, düzenleme ve silme; kategorize edilmiş ilişkisel SQLite kaydı.
 - Raporlar sayfası: seçilen tarih aralığının özeti, özet PDF'i, işlem ve fatura CSV'si. Özet kartlarına tıklanınca ilgili filtreli liste açılır.
@@ -145,6 +146,8 @@ npx eslint app.js login.js
 
 Birim testleri, tarayıcı testleri ve denetim her push'ta GitHub Actions'ta çalışır. CI'da düşen tarayıcı testlerinin ekran görüntüsü ve izi, çalışmanın sayfasındaki `e2e-artifacts` dosyasından indirilebilir.
 
+Her mevcut kullanıcı kendi işletmesinin yöneticisi olur (`business_members`). Eski kayıtların ekleyeni ve değiştireni bilinmediği için boş kalır.
+
 ## Hesaplar
 
 Kurulum hazır hesap açmaz. Yalnızca demo veri scripti (`database/seed_demo.py`) bir geliştirme hesabı oluşturur:
@@ -155,6 +158,18 @@ Kurulum hazır hesap açmaz. Yalnızca demo veri scripti (`database/seed_demo.py
 Bu şifre herkesçe bilinir; bu yüzden `HESAP_HTTPS=1` iken bu hesapla giriş engellenir. Eski sürümün `init_db.py` ile açtığı `user` hesabı silinmez, ama aynı kural ona da uygulanır. Bu hesabı üretimde kullanacaksanız şifresini `HESAP_HTTPS=1` ayarını açmadan önce değiştirin; ayar açıldıktan sonra `user` şifresiyle giriş yapılamadığı için şifre uygulamadan değiştirilemez.
 
 Giriş ekranındaki **Hesap oluştur** seçeneğiyle yeni hesap açılabilir. Kullanıcı adı 3–40 karakter uzunluğunda olmalı ve İngilizce harf, sayı ya da alt çizgi içermelidir. Yeni hesap şifresi 8–128 karakter olmalıdır.
+
+### Üyeler ve roller
+
+**İşletme Ayarları** sayfasında yönetici bir rol seçip davet kodu oluşturur ve kodu davet ettiği kişiye iletir. Kod bir kez kullanılır ve 7 gün geçerlidir. Davet edilen kişi kodu **Hesap oluştur** ekranında veya hesabı varsa kendi İşletme Ayarları sayfasında yazar.
+
+| Rol | Yapabildikleri |
+| --- | --- |
+| Yönetici | Her şey: kayıtlar, işletme bilgileri, üyeler ve davetler |
+| Düzenleyici | İşlem, kategori, müşteri, fatura, tahsilat ve iade kayıtları |
+| Salt okunur | Yalnızca görüntüleme ve indirme |
+
+Son yönetici çıkarılamaz ve rolü değiştirilemez. Birden çok işletmesi olan kullanıcı, menüdeki **İşletme değiştir** kutusuyla geçiş yapar.
 
 ### Kurtarma kodu
 
@@ -173,7 +188,7 @@ online-accounting-system-web/
 │   ├── backup.py            # Yedek alma ve geri yükleme komutları
 │   ├── init_db.py           # SQLite tablolarını kurar ve günceller (hesap oluşturmaz)
 │   ├── seed_demo.py         # Sunum ve test için 12 aylık örnek veri yükleyici
-│   └── schema.sql           # İlişkisel tablo tanımları (11 tablo)
+│   └── schema.sql           # İlişkisel tablo tanımları (13 tablo)
 ├── docs/
 │   ├── api.md               # Detaylı REST API referansı ve ER diyagramı
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
@@ -185,6 +200,7 @@ online-accounting-system-web/
 │   ├── billing.py           # Adres ve vergi bilgisi kuralları, faturada saklanan taraf bilgileri
 │   ├── business.py          # İşletme bilgileri uçları
 │   ├── categories.py        # Gelir ve gider kategorisi uçları
+│   ├── codes.py             # Kurtarma ve davet kodlarının biçimi
 │   ├── config.py            # Dosya yolları, .env ve HESAP_* ayarları
 │   ├── customers.py         # Müşteri uçları
 │   ├── dates.py             # Türkiye tarihi ve ay adları
@@ -192,6 +208,7 @@ online-accounting-system-web/
 │   ├── errors.py            # JSON hata yanıtları
 │   ├── imports.py           # CSV'den işlem ve müşteri aktarma uçları
 │   ├── invoices.py          # Fatura ve tahsilat uçları, KDV ve toplam hesabı
+│   ├── members.py           # Üye, rol, davet ve işletme değiştirme uçları
 │   ├── pages.py             # HTML sayfaları ve statik dosyalar (her dosyanın kendi yolu vardır)
 │   ├── pagination.py        # Listelerin ortak sayfalaması (`limit`, `page`)
 │   ├── pdf.py               # Fatura ve özet PDF çizimi
@@ -226,15 +243,22 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 
 | Yöntem | Yol | Açıklama |
 | --- | --- | --- |
-| `POST` | `/api/auth/register` | Yeni kullanıcı ve işletme hesabı oluşturur |
+| `POST` | `/api/auth/register` | Yeni kullanıcı oluşturur; davet kodu (`invite_code`) yoksa yeni işletme açar, varsa davet edilen işletmeye katar |
 | `POST` | `/api/auth/login` | Kullanıcı oturumu açar |
 | `POST` | `/api/auth/logout` | Kullanıcı oturumunu kapatır |
 | `POST` | `/api/auth/password` | Şifreyi değiştirir ve kullanıcının diğer oturumlarını kapatır |
 | `POST` | `/api/auth/recovery-code` | Mevcut şifreyle yeni kurtarma kodu oluşturur |
 | `POST` | `/api/auth/recover` | Kurtarma koduyla yeni şifre belirler ve oturum açar |
-| `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı, işletme adını ve kurtarma kodu olup olmadığını döner |
+| `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı, açık işletmeyi, rolünü, işletmelerini ve kurtarma kodu olup olmadığını döner |
 | `GET` | `/api/business` | İşletmenin faturalarda görünen adını, adresini, vergi bilgilerini ve fatura numarası ön ekini döner |
-| `PUT` | `/api/business` | İşletme bilgilerini günceller |
+| `PUT` | `/api/business` | İşletme bilgilerini günceller (yönetici) |
+| `POST` | `/api/businesses/join` | Davet koduyla bir işletmeye katılır |
+| `POST` | `/api/businesses/switch` | Kullanıcının başka bir işletmesini açar |
+| `GET` | `/api/members` | Açık işletmenin üyelerini ve rollerini listeler |
+| `PUT`, `DELETE` | `/api/members/<user_id>` | Üyenin rolünü değiştirir veya üyeyi çıkarır (yönetici) |
+| `DELETE` | `/api/members/me` | Açık işletmeden ayrılır |
+| `GET`, `POST` | `/api/invites` | Kullanılmamış davetleri listeler, yeni davet kodu oluşturur (yönetici) |
+| `DELETE` | `/api/invites/<id>` | Daveti iptal eder (yönetici) |
 | `GET` | `/api/transactions` | İşlemleri listeler; arama (`?q=`), tür (`type`), kategori (`category_id`) ve aya (`month`) göre filtreler, sayfalanabilir (`limit`, `page`) |
 | `POST` | `/api/transactions` | Gelir veya gider kaydı ekler |
 | `PUT` | `/api/transactions/<id>` | İşlem kaydını günceller |

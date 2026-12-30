@@ -93,6 +93,10 @@ class ConnectionLifecycleTests(DatabaseCase):
 class ConcurrentWriteTests(DatabaseCase):
     """Bakiyeyi etkileyen yazma istekleri birbirinin eski verisiyle karar vermemeli."""
 
+    def setUp(self):
+        super().setUp()
+        self.client()  # üyelik yarıştan önce yazılır; istek, oturum açarken kilit beklemesin
+
     def client(self):
         client = server.app.test_client()
         sign_in(client, self.biz_id)

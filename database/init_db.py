@@ -59,6 +59,13 @@ _SEQUENCE_NUMBER = re.compile(r"-([0-9]{4})-([0-9]{1,6})\Z")
 _LEGACY_VAT_ITEM = re.compile(r"^KDV \(%(1|10|20)\)$")
 
 
+# Kaydı ekleyen ve son değiştiren kullanıcı
+AUTHOR_COLUMNS = {
+    "transactions": ("created_by", "updated_by"), "customers": ("created_by", "updated_by"),
+    "invoices": ("created_by", "updated_by"), "invoice_payments": ("created_by",), "invoice_refunds": ("created_by",),
+}
+
+
 def _add_session_keys(connection: sqlite3.Connection) -> None:
     """Give every user a random key that ties session cookies to that exact user."""
     columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
@@ -229,11 +236,70 @@ def _add_refunds(connection: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_invoice_refunds_invoice ON invoice_refunds (invoice_id, refund_date)")
 
 
+def _add_members(connection: sqlite3.Connection) -> None:
+    """Let a business have several users: every existing user becomes the admin of their business."""
+    if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone():
+        return
+    # SQLite, UNIQUE kısıtını sütundan kaldıramaz; tablo yeniden kurulur. Diğer tablolar users'a bundan sonra bağlanır.
+    single_user = any(
+        row[2] and [column[2] for column in connection.execute("SELECT * FROM pragma_index_info(?)", (row[1],))] == ["business_id"]
+        for row in connection.execute("PRAGMA index_list(users)").fetchall())
+    if single_user:
+        connection.execute("""
+            CREATE TABLE users_new (
+                id INTEGER PRIMARY KEY,
+                username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                password_hash TEXT NOT NULL,
+                business_id INTEGER REFERENCES businesses(id) ON DELETE SET NULL,
+                session_key TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+                recovery_code_hash TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            INSERT INTO users_new (id, username, password_hash, business_id, session_key, recovery_code_hash, created_at)
+            SELECT id, username, password_hash, business_id, session_key, recovery_code_hash, created_at FROM users
+        """)
+        connection.execute("DROP TABLE users")
+        connection.execute("ALTER TABLE users_new RENAME TO users")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS business_members (
+            business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (business_id, user_id)
+        )
+    """)
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_business_members_user ON business_members (user_id)")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS business_invites (
+            id INTEGER PRIMARY KEY,
+            business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+            code_hash TEXT NOT NULL UNIQUE,
+            role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at TEXT NOT NULL
+        )
+    """)
+    if single_user:
+        connection.execute("INSERT INTO business_members (business_id, user_id, role) SELECT business_id, id, 'admin' FROM users")
+    for table, new_columns in AUTHOR_COLUMNS.items():
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        for column in new_columns:
+            if columns and column not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER REFERENCES users(id) ON DELETE SET NULL")
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
 
     Everything happens in one transaction that the caller commits; after an
     error or a crash the file is as it was before.
+
+    v11: ``business_members`` and ``business_invites``; a business can have several
+    users. ``created_by`` and ``updated_by`` stay NULL for older records.
 
     v10: ``invoice_refunds`` and ``invoices.cancelled_at``; no record changes.
 
@@ -272,6 +338,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
         _scale_quantities(connection)  # önceki adımlar eski quantity sütununu okur
         _add_invoice_counters(connection)
         _add_refunds(connection)
+        _add_members(connection)
     except BaseException:
         if owns_transaction:
             connection.rollback()

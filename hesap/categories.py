@@ -135,8 +135,8 @@ def delete_category(category_id):
             ), 409
         if count:
             connection.execute("""
-                UPDATE transactions SET category_id = ?, updated_at = CURRENT_TIMESTAMP
+                UPDATE transactions SET category_id = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
                 WHERE category_id = ? AND business_id = ?
-            """, (targets[move_to], category_id, business_id))
+            """, (targets[move_to], session["user_id"], category_id, business_id))
         connection.execute("DELETE FROM categories WHERE id = ? AND business_id = ?", (category_id, business_id))
     return jsonify(moved=count)

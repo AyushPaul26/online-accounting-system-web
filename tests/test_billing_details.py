@@ -201,7 +201,7 @@ class CustomerDetailTests(BillingCase):
         self.assertEqual(self.ok(self.client.get("/api/customers/options")),
                          [{"id": customer["id"], "name": CUSTOMER["name"]}])
         changed = self.ok(self.client.put(f"/api/customers/{customer['id']}", json=NEW_CUSTOMER))
-        self.assertEqual(changed, {**customer, **NEW_CUSTOMER})
+        self.assertEqual(changed, {**customer, **NEW_CUSTOMER, "updated_by": customer["created_by"]})
 
     def test_missing_fields_are_empty(self):
         customer = self.ok(self.client.post("/api/customers", json={"name": "Yalnız ad"}), 201)

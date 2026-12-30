@@ -30,6 +30,12 @@ def search_pattern(query):
     return "%" + re.sub(r"([\\%_])", r"\\\1", key) + "%"
 
 
+def author_columns(table):
+    """SELECT expressions for the names of the users who added and last changed a record."""
+    return ", ".join(f"(SELECT username FROM users WHERE id = {table}.{column}) AS {column}"
+                     for column in ("created_by", "updated_by"))
+
+
 @contextmanager
 def db():
     """Yield a connection; commit on success, roll back on error, always close."""

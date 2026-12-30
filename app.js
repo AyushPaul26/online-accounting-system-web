@@ -10,6 +10,7 @@ const timeZone = "Europe/Istanbul";
 const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); // sv-SE: YYYY-AA-GG
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
 let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, activeRefundInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, reportRequest = null, customerRequest = null, companyRequest = null, companySave = null;
+let openBusinessId = null, showAuthors = false, membersRequest = null; // sayfanın gösterdiği işletme; çerez bütün sekmelerde ortaktır
 const pageSize = 50; // listelerde sayfa başına kayıt
 const vatRates = [0, 1, 10, 20];
 const quantityUnits = ["adet", "saat", "gün", "ay", "kg", "gram", "litre", "metre", "m²", "paket"]; // hesap/invoices.py ile aynı
@@ -38,8 +39,10 @@ themeButton.addEventListener("click", () => {
  localStorage.setItem("hesap.theme", next); setTheme(next);
 });
 
+// Başka sekmede işletme değiştiyse sunucu bu sekmenin isteğini reddeder; kayıt yanlış işletmeye yazılmaz.
+const businessHeader = () => openBusinessId ? { "X-Business-Id": String(openBusinessId) } : {};
 async function api(path, options = {}) {
- const response = await fetch(path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } }).catch(error => { throw error.name === "AbortError" ? error : new Error("Sunucuya ulaşılamadı."); });
+ const response = await fetch(path, { ...options, headers: { "Content-Type": "application/json", ...businessHeader(), ...(options.headers || {}) } }).catch(error => { throw error.name === "AbortError" ? error : new Error("Sunucuya ulaşılamadı."); });
  if (response.status === 401) { location.href = "/giris"; throw new Error("Oturum süreniz doldu."); }
  if (!response.ok) { const result = await response.json().catch(() => ({})); throw Object.assign(new Error(result.error || "Sunucu isteği tamamlanamadı."), { status: response.status }); }
  return response.status === 204 ? null : response.json();
@@ -168,21 +171,29 @@ const lists = {
 };
 // Kayıt değişince yalnızca açık ekran yenilenir; ötekiler zaten açılınca yeniden yüklenir.
 const refreshView = () => currentRoute==="dashboard"?loadDashboard():lists[currentRoute]?.load();
+function authorLine(record) { // tek kişilik işletmede her satırda aynı ad yazmasın
+ if (!showAuthors) return [];
+ const names=[["Ekleyen",record.created_by],["Değiştiren",record.updated_by]].filter(([,name])=>name).map(([label,name])=>`${label}: ${name}`), line=document.createElement("small");
+ line.className="record-author"; line.textContent=names.join(" · "); return names.length?[line]:[];
+}
 function transactionRow(record) {
  const tr = document.createElement("tr"), isIncome = record.type === "income";
- tr.append(cell(record.description),cell(record.category),cell(new Intl.DateTimeFormat("tr-TR").format(new Date(`${record.date}T12:00:00`))));
+ const description=cell(record.description); description.append(...authorLine(record));
+ tr.append(description,cell(record.category),cell(new Intl.DateTimeFormat("tr-TR").format(new Date(`${record.date}T12:00:00`))));
  const typeCell = cell(""), pill = document.createElement("span"); pill.className = `type-pill ${isIncome ? "income" : "expense"}`; pill.textContent = isIncome ? "↗ Gelir" : "↘ Gider"; typeCell.append(pill);
  tr.append(typeCell,cell(`${isIncome ? "+" : "−"}${currency(record.cents)}`,"amount-cell"));
  const actions = cell("");
  for (const [label,action] of (record.invoice_id ? [["Faturayı aç",()=>openInvoiceDetail(record.invoice_id)]] : [["Düzenle",()=>openForm(record)],["Sil",async()=>{ if (!confirm(`“${record.description}” kaydı silinsin mi?`)) return; try { await api(`/api/transactions/${record.id}`,{method:"DELETE"}); notify("İşlem silindi."); refreshView(); } catch(error) { notify(error.message); } }]]) ) {
-  const button=document.createElement("button"); button.textContent=label; button.className=`row-action ${label==="Sil"?"delete":""}`; button.setAttribute("aria-label",`${record.description}: ${label}`); button.addEventListener("click",action); actions.append(button);
+  const button=document.createElement("button"); button.textContent=label; button.className=`row-action ${label==="Sil"?"delete":""} ${record.invoice_id?"":"can-edit"}`; button.setAttribute("aria-label",`${record.description}: ${label}`); button.addEventListener("click",action); actions.append(button);
  }
  tr.append(actions); return tr;
 }
 function showBusinessName(name) { $("business-name").textContent=name; $("business-avatar").textContent=Array.from(name)[0].toLocaleUpperCase("tr-TR"); }
 async function loadProfile() {
  try {
-  const me=await api("/api/auth/me"); showBusinessName((me.business_name||"").trim()||"İşletmem");
+  const me=await api("/api/auth/me"); showBusinessName((me.business_name||"").trim()||"İşletmem"); openBusinessId=me.business_id; showRole(me.role);
+  if (me.is_shared!==showAuthors) { showAuthors=me.is_shared; lists[currentRoute]?.load(); }
+  $("business-switch").replaceChildren(...me.businesses.map(business=>new Option(business.name,String(business.id)))); $("business-switch").value=String(me.business_id); $("business-switch-field").hidden=me.businesses.length<2;
   $("password-username").defaultValue=$("recovery-username").defaultValue=me.username; // şifre yöneticisi hesabı tanısın; reset() bu değeri silmez
   setRecoveryState(me.has_recovery_code); $("recovery-reminder").hidden=me.has_recovery_code!==false||sessionStorage.getItem(reminderClosedKey)===me.username;
  } catch (error) { showBusinessName("İşletmem"); }
@@ -199,7 +210,7 @@ async function offerLegacyImport() {
  const legacy=legacyRecords(); if (!legacy.length) return;
  try {
   // Kayıtların kime ait olduğu bilinmez: onay yoksa aktarılmaz, silinmez ve bu hesaba aynı oturumda yeniden sorulmaz.
-  const me=await api("/api/auth/me"); if (sessionStorage.getItem(importDeclinedKey)===me.username) return;
+  const me=await api("/api/auth/me"); if (me.role==="viewer"||sessionStorage.getItem(importDeclinedKey)===me.username) return;
   if ((await api("/api/transactions?limit=1&page=1")).total>0) return;
   if (!confirm(`Bu tarayıcıda eski sürümden kalan ${legacy.length} kayıt bulundu.\nKayıtlar “${me.business_name}” hesabına aktarılsın mı?\nVazgeçerseniz kayıtlar tarayıcıda kalır.`)) { sessionStorage.setItem(importDeclinedKey,me.username); return; }
   await api("/api/transactions/import",{method:"POST",body:JSON.stringify(legacy)});
@@ -282,13 +293,77 @@ $("company-form").addEventListener("submit",async event=>{
  else if (currentRoute==="settings") showDetailsError("company",companyKeys,failure); else notify(`İşletme bilgileri kaydedilemedi: ${failure.message}`);
 });
 
+// Üyeler, davetler ve işletme değiştirme. Yetkiyi sunucu denetler; burada yalnızca işe yaramayacak düğmeler gizlenir.
+const roleNames={admin:"Yönetici",editor:"Düzenleyici",viewer:"Salt okunur"};
+function showRole(role) { document.body.dataset.role=role; for (const key of companyKeys) detailField("company",key).readOnly=role!=="admin"; }
+function reloadPage() { history.replaceState(null,"",`${location.pathname}#dashboard`); location.reload(); } // eski işletmenin hiçbir verisi ekranda kalmasın; hash atamak sayfayı yenilenmeden önce bir kez daha yüklerdi
+function memberItem(title,...parts) {
+ const item=document.createElement("li"), info=document.createElement("div"), name=document.createElement("strong"), actions=document.createElement("div");
+ name.textContent=title; info.append(name); actions.className="category-actions"; actions.append(...parts); item.append(info,actions); return [item,info];
+}
+function smallText(text) { const small=document.createElement("small"); small.textContent=text; return small; }
+function rowButton(text,label,handler) { const button=document.createElement("button"); button.type="button"; button.className="row-action delete"; button.textContent=text; button.setAttribute("aria-label",label); button.addEventListener("click",handler); return button; }
+function memberRow(member,isAdmin) {
+ const title=`${member.username}${member.is_self?" (siz)":""}`;
+ if (!isAdmin) { const [item,info]=memberItem(title); info.append(smallText(roleNames[member.role])); return item; }
+ const select=document.createElement("select"); select.setAttribute("aria-label",`${member.username} rolü`); select.autocomplete="off";
+ select.append(...Object.entries(roleNames).map(([role,name])=>new Option(name,role))); select.value=member.role;
+ select.addEventListener("change",()=>changeMembers(()=>api(`/api/members/${member.user_id}`,{method:"PUT",body:JSON.stringify({role:select.value})}),`${member.username} rolü`));
+ const remove=rowButton("Çıkar",`${member.username}: Çıkar`,()=>{ if (confirm(`“${member.username}” işletmeden çıkarılsın mı?\nEklediği kayıtlar kalır.`)) changeMembers(()=>api(`/api/members/${member.user_id}`,{method:"DELETE"})); });
+ return memberItem(title,select,...(member.is_self?[]:[remove]))[0];
+}
+function inviteRow(invite) {
+ const until=formatTimestamp(invite.expires_at), cancel=rowButton("İptal et",`Daveti iptal et: ${roleNames[invite.role]}, ${until}`,()=>{ if (confirm("Bu davet iptal edilsin mi?\nKod artık kullanılamaz.")) changeMembers(()=>api(`/api/invites/${invite.id}`,{method:"DELETE"})); });
+ const [item,info]=memberItem(roleNames[invite.role],cancel); info.append(smallText(`${until} tarihine kadar geçerli${invite.created_by?` · Oluşturan: ${invite.created_by}`:""}`)); return item;
+}
+async function loadMembers() {
+ const request=new AbortController(); membersRequest?.abort(); membersRequest=request; $("members-error").textContent="";
+ try {
+  const members=await api("/api/members",{signal:request.signal}), own=members.find(member=>member.is_self), isAdmin=own.role==="admin";
+  const invites=isAdmin?await api("/api/invites",{signal:request.signal}):[]; if (request.signal.aborted) return;
+  showRole(own.role); $("member-list").replaceChildren(...members.map(member=>memberRow(member,isAdmin))); $("invite-list").replaceChildren(...invites.map(inviteRow));
+ } catch (error) { if (!request.signal.aborted) $("members-error").textContent=`Üyeler yüklenemedi: ${error.message}`; }
+}
+async function changeMembers(send,label) { // liste her durumda yenilenir; reddedilen rol değişikliği ekranda kalmaz
+ let failure; try { notify((await send()).message); } catch (error) { failure=error; }
+ $("invite-result").hidden=true; await loadMembers(); if (failure) $("members-error").textContent=failure.message;
+ if (document.activeElement===document.body) ([...$("member-list").querySelectorAll("select")].find(select=>select.getAttribute("aria-label")===label)||$("member-list")).focus();
+}
+$("invite-form").addEventListener("submit",async event=>{
+ event.preventDefault(); const button=$("invite-create"); if (button.disabled) return; button.disabled=true;
+ try { const invite=await api("/api/invites",{method:"POST",body:JSON.stringify({role:$("invite-role").value})}); await loadMembers(); $("invite-code").textContent=invite.code; $("invite-result").hidden=false; }
+ catch (error) { $("members-error").textContent=error.message; }
+ finally { button.disabled=false; }
+});
+$("invite-copy").addEventListener("click",async()=>{
+ try { await navigator.clipboard.writeText($("invite-code").textContent); notify("Kod kopyalandı."); }
+ catch (error) { getSelection().selectAllChildren($("invite-code")); notify("Kod kopyalanamadı. Seçili kodu elle kopyalayın."); }
+});
+$("leave-business").addEventListener("click",async()=>{
+ if (!confirm(`“${$("business-name").textContent}” işletmesinden ayrılmak istiyor musunuz?\nYeniden katılmak için yeni bir davet gerekir. Eklediğiniz kayıtlar kalır.`)) return;
+ try { await api("/api/members/me",{method:"DELETE"}); reloadPage(); } catch (error) { $("members-error").textContent=error.message; }
+});
+$("join-form").addEventListener("submit",async event=>{
+ event.preventDefault(); const field=$("join-code"), button=$("join-button"); if (button.disabled) return; $("join-error").textContent="";
+ if (field.value.replace(/[\s-]/g,"").length!==16) { $("join-error").textContent="Davet kodu 16 harf ve rakamdan oluşur."; field.focus(); return; }
+ button.disabled=true;
+ try { await api("/api/businesses/join",{method:"POST",body:JSON.stringify({code:field.value})}); $("join-form").reset(); reloadPage(); }
+ catch (error) { $("join-error").textContent=error.message; field.focus(); }
+ finally { button.disabled=false; }
+});
+$("business-switch").addEventListener("change",async event=>{
+ const select=event.currentTarget, back=()=>{ select.value=String(openBusinessId); }; if (!leaveSettings()) { back(); return; }
+ try { await api("/api/businesses/switch",{method:"POST",body:JSON.stringify({business_id:Number(select.value)})}); reloadPage(); }
+ catch (error) { back(); notify(error.message); }
+});
+
 const pages = {
  dashboard: { title:"Özet Paneli", eyebrow:"GENEL BAKIŞ", subtitle:"İşletmenizin mali durumunu tek ekranda görüntüleyin." },
  transactions: { title:"Gelir-Giderler", eyebrow:"MALİ HAREKETLER", subtitle:"İşletmenizin gelir ve gider kayıtlarını yönetin." },
  invoices: { title:"Faturalar", eyebrow:"SATIŞ VE TAHSİLAT", subtitle:"Fatura ve tahsilat işlemlerinizi takip edin." },
  customers: { title:"Müşteriler", eyebrow:"MÜŞTERİ YÖNETİMİ", subtitle:"Müşteri bilgilerinizi tek yerde düzenleyin." },
  reports: { title:"Raporlar", eyebrow:"DÖNEM RAPORLARI", subtitle:"Seçtiğiniz tarih aralığının özetini görün ve dosya olarak indirin." },
- settings: { title:"İşletme Ayarları", eyebrow:"AYARLAR", subtitle:"İşletmenize ait bilgileri düzenleyin." },
+ settings: { title:"İşletme Ayarları", eyebrow:"AYARLAR", subtitle:"İşletmenizin bilgilerini ve üyelerini yönetin." },
 };
 const sidebar = $("sidebar"), sidebarToggle = $("sidebar-toggle"), sidebarBackdrop = $("sidebar-backdrop");
 function closeSidebar() { sidebar.classList.remove("open"); document.body.classList.remove("sidebar-open"); sidebarBackdrop.hidden=true; sidebarToggle.setAttribute("aria-expanded","false"); sidebarToggle.setAttribute("aria-label","Menüyü aç"); }
@@ -306,7 +381,7 @@ function renderRoute() {
  if(lists[route]&&currentRoute!==route)lists[route].load();
  if(route==="invoices"&&currentRoute!=="invoices")loadCustomerOptions();
  if(route==="reports"&&currentRoute!=="reports")loadReport();
- if(route==="settings"&&currentRoute!=="settings")loadCompany();
+ if(route==="settings"&&currentRoute!=="settings"){loadCompany();loadMembers();}
  if(route==="transactions"&&currentRoute!=="transactions")loadCategories();
  currentRoute=route;
  closeSidebar();
@@ -336,13 +411,13 @@ loadProfile();
 
 function customerRow(customer) {
  const row=document.createElement("tr");
- const name=cell(customer.name,"customer-name-cell");
+ const name=cell(customer.name,"customer-name-cell"); name.append(...authorLine(customer));
  const email=cell(customer.email||"—");
  const phone=cell(customer.phone||"—");
  const added=cell(formatTimestamp(customer.created_at));
  const actions=cell(""); actions.className="customer-actions-cell";
  for(const [label,handler] of [["Düzenle",()=>openCustomerDialog(customer)],["Sil",()=>openCustomerDeleteDialog(customer)]]){
-  const button=document.createElement("button"); button.type="button"; button.textContent=label; button.className=`row-action ${label==="Sil"?"delete":""}`; button.setAttribute("aria-label",`${customer.name}: ${label}`); button.addEventListener("click",handler); actions.append(button);
+  const button=document.createElement("button"); button.type="button"; button.textContent=label; button.className=`row-action can-edit ${label==="Sil"?"delete":""}`; button.setAttribute("aria-label",`${customer.name}: ${label}`); button.addEventListener("click",handler); actions.append(button);
  }
  row.append(name,email,phone,added,actions); return row;
 }
@@ -406,7 +481,7 @@ function invoiceRow(invoice){
  row.append(cell(invoice.invoice_number,"invoice-number-cell"),cell(invoice.customer_name),cell(formatDate(invoice.due_date)),cell(currency(invoice.total_cents),"amount-cell"),cell(currency(invoice.remaining_cents),"amount-cell"));
  const statusCell=cell(""); const badge=document.createElement("span"); badge.className=`invoice-status ${invoiceStatusClass(invoiceDisplayStatus(invoice))}`; badge.textContent=invoiceDisplayStatusLabel(invoice); statusCell.append(badge); row.append(statusCell);
  const actionCell=cell(""); actionCell.className="invoice-actions-cell"; const detailButton=document.createElement("button"); detailButton.type="button"; detailButton.className="row-action"; detailButton.textContent="Detay"; detailButton.setAttribute("aria-label",`${invoice.invoice_number} faturasının detayını görüntüle`); detailButton.addEventListener("click",()=>openInvoiceDetail(invoice.id)); actionCell.append(detailButton);
- if(invoice.remaining_cents>0&&invoice.status!=="cancelled"){const paymentButton=document.createElement("button");paymentButton.type="button";paymentButton.className="row-action payment-action";paymentButton.textContent="Tahsilat Ekle";paymentButton.setAttribute("aria-label",`${invoice.invoice_number} için tahsilat ekle`);paymentButton.addEventListener("click",()=>openInvoicePayment(invoice));actionCell.append(paymentButton);}
+ if(invoice.remaining_cents>0&&invoice.status!=="cancelled"){const paymentButton=document.createElement("button");paymentButton.type="button";paymentButton.className="row-action payment-action can-edit";paymentButton.textContent="Tahsilat Ekle";paymentButton.setAttribute("aria-label",`${invoice.invoice_number} için tahsilat ekle`);paymentButton.addEventListener("click",()=>openInvoicePayment(invoice));actionCell.append(paymentButton);}
  row.append(actionCell);
  return row;
 }
@@ -496,15 +571,15 @@ function invoiceParty(title,party){ // satıcı veya müşteri; boş bilginin et
  return box;
 }
 function invoiceHistory(invoice){ // tahsilat, iade ve iptal; eskiden yeniye
- const entries=[...invoice.payments.map(payment=>({date:payment.payment_date,label:"Tahsilat",cents:payment.amount_cents,remove:()=>deleteInvoicePayment(invoice,payment)})),
-  ...invoice.refunds.map(refund=>({date:refund.refund_date,label:"İade",cents:-refund.amount_cents,remove:()=>deleteInvoiceRefund(invoice,refund)}))].sort((a,b)=>a.date.localeCompare(b.date));
+ const entries=[...invoice.payments.map(payment=>({date:payment.payment_date,label:"Tahsilat",record:payment,cents:payment.amount_cents,remove:()=>deleteInvoicePayment(invoice,payment)})),
+  ...invoice.refunds.map(refund=>({date:refund.refund_date,label:"İade",record:refund,cents:-refund.amount_cents,remove:()=>deleteInvoiceRefund(invoice,refund)}))].sort((a,b)=>a.date.localeCompare(b.date));
  if(!entries.length&&!invoice.cancelled_at){const empty=document.createElement("p");empty.className="payment-history-empty";empty.textContent="Bu faturaya henüz tahsilat girilmedi.";return empty;}
  const wrap=document.createElement("div"),table=document.createElement("table"),body=document.createElement("tbody");wrap.className="table-wrap payment-history-wrap";
  table.innerHTML="<thead><tr><th>TARİH</th><th>İŞLEM</th><th class=amount-cell>TUTAR</th><th></th></tr></thead>";
  for(const entry of entries){
   const row=document.createElement("tr"),actions=cell(""),remove=document.createElement("button"),date=formatDate(entry.date);
-  remove.type="button";remove.className="row-action delete";remove.textContent="Sil";remove.setAttribute("aria-label",`${date} tarihli ${entry.label==="İade"?"iadeyi":"tahsilatı"} sil`);remove.addEventListener("click",entry.remove);
-  actions.append(remove);row.append(cell(date),cell(entry.label),cell(currency(entry.cents),"amount-cell"),actions);body.append(row);
+  remove.type="button";remove.className="row-action delete can-edit";remove.textContent="Sil";remove.setAttribute("aria-label",`${date} tarihli ${entry.label==="İade"?"iadeyi":"tahsilatı"} sil`);remove.addEventListener("click",entry.remove);
+  const label=cell(entry.label);label.append(...authorLine(entry.record));actions.append(remove);row.append(cell(date),label,cell(currency(entry.cents),"amount-cell"),actions);body.append(row);
  }
  if(invoice.cancelled_at){const row=document.createElement("tr");row.append(cell(formatTimestamp(invoice.cancelled_at)),cell("Fatura iptal edildi"),cell("—","amount-cell"),cell(""));body.append(row);}
  table.append(body);wrap.append(table);return wrap;
@@ -516,7 +591,7 @@ async function openInvoiceDetail(invoiceId){
   const body=$("invoice-detail-body"), meta=document.createElement("div"); meta.className="invoice-detail-meta";
   for(const [label,value] of [["Düzenleme tarihi",formatDate(invoice.issue_date)],["Vade tarihi",formatDate(invoice.due_date)],["Durum",invoiceDisplayStatusLabel(invoice)]]){const item=document.createElement("div"),caption=document.createElement("small"),text=document.createElement("strong");caption.textContent=label;text.textContent=value;item.append(caption,text);meta.append(item);}
   const parties=document.createElement("div");parties.className="invoice-parties";parties.append(invoiceParty("Satıcı",invoice.seller),invoiceParty("Müşteri",invoice.customer));
-  body.append(parties,meta); const tableWrap=document.createElement("div"); tableWrap.className="table-wrap invoice-detail-table-wrap"; const table=document.createElement("table"); table.innerHTML="<thead><tr><th>AÇIKLAMA</th><th class=amount-cell>MİKTAR</th><th class=amount-cell>BİRİM FİYAT</th><th class=amount-cell>KDV</th><th class=amount-cell>TOPLAM</th></tr></thead>"; const tbody=document.createElement("tbody");
+  body.append(parties,meta,...authorLine(invoice)); const tableWrap=document.createElement("div"); tableWrap.className="table-wrap invoice-detail-table-wrap"; const table=document.createElement("table"); table.innerHTML="<thead><tr><th>AÇIKLAMA</th><th class=amount-cell>MİKTAR</th><th class=amount-cell>BİRİM FİYAT</th><th class=amount-cell>KDV</th><th class=amount-cell>TOPLAM</th></tr></thead>"; const tbody=document.createElement("tbody");
   for(const item of invoice.items){const row=document.createElement("tr");row.append(cell(item.description),cell(`${quantityText(item.quantity_milli)} ${item.unit}`,"amount-cell"),cell(currency(item.unit_amount_cents),"amount-cell"),cell(`%${item.vat_rate}`,"amount-cell"),cell(currency(item.total_cents),"amount-cell"));tbody.append(row);}
   table.append(tbody);prepareCardTable(table);tableWrap.append(table);body.append(tableWrap);
   const totals=document.createElement("div");totals.className="invoice-detail-totals";
@@ -525,12 +600,12 @@ async function openInvoiceDetail(invoiceId){
   const actionWrap=document.createElement("div");actionWrap.className="invoice-detail-actions";
   const addAction=(label,className,handler)=>{const button=document.createElement("button");button.type="button";button.className=className;button.textContent=label;button.addEventListener("click",()=>handler(button));actionWrap.append(button);};
   const hasPayments=invoice.payments.length>0,isCancelled=invoice.status==="cancelled",canModify=!hasPayments&&!isCancelled;
-  if(!hasPayments)addAction("Sil","danger-button",()=>deleteInvoice(invoice));
-  if(!isCancelled)addAction("İptal et","secondary",()=>cancelInvoice(invoice));
-  if(canModify)addAction("Düzenle","secondary",()=>openInvoiceDialog(invoice));
+  if(!hasPayments)addAction("Sil","danger-button can-edit",()=>deleteInvoice(invoice));
+  if(!isCancelled)addAction("İptal et","secondary can-edit",()=>cancelInvoice(invoice));
+  if(canModify)addAction("Düzenle","secondary can-edit",()=>openInvoiceDialog(invoice));
   addAction("⇩ PDF indir","secondary",button=>downloadReport(`/api/reports/invoices/${invoice.id}/pdf`,`fatura_${invoice.invoice_number.replace(/[^\w.-]+/g,"_")}.pdf`,button,"Hazırlanıyor…","Fatura PDF'i indirildi."));
-  if(invoice.paid_cents>invoice.refunded_cents)addAction("İade et","secondary",()=>openInvoiceRefund(invoice));
-  if(invoice.remaining_cents>0&&!isCancelled)addAction("＋ Tahsilat Ekle","primary",()=>openInvoicePayment(invoice));
+  if(invoice.paid_cents>invoice.refunded_cents)addAction("İade et","secondary can-edit",()=>openInvoiceRefund(invoice));
+  if(invoice.remaining_cents>0&&!isCancelled)addAction("＋ Tahsilat Ekle","primary can-edit",()=>openInvoicePayment(invoice));
   body.append(actionWrap);
  }catch(error){$("invoice-detail-title").textContent="Fatura ayrıntısı açılamadı";const note=document.createElement("p");note.className="form-error";note.textContent=error.message;$("invoice-detail-body").append(note);}
 }
@@ -761,7 +836,7 @@ async function downloadReport(path,fallbackName,button,busyLabel,doneMessage){
  const label=button?button.textContent:"";
  if(button){button.disabled=true;button.textContent=busyLabel;}
  try{
-  const response=await fetch(path);
+  const response=await fetch(path,{headers:businessHeader()});
   if(response.status===401){location.href="/giris";return;}
   if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error||"Dosya oluşturulamadı.");}
   const match=/filename="?([^";]+)"?/i.exec(response.headers.get("Content-Disposition")||"");

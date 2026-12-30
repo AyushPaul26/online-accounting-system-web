@@ -182,6 +182,38 @@ class SeedSafetyTests(unittest.TestCase):
                 self.execute("SELECT name FROM customers WHERE business_id = ?", (real_id,)), [("Gerçek Müşteri",)])
             self.assertEqual(self.execute("SELECT COUNT(*) FROM transactions WHERE business_id = ?", (real_id,)), [(0,)])
 
+    def test_reset_never_reaches_a_business_shared_with_others(self):
+        """Demo kullanıcı başka bir işletmeye katılıp onu açık bırakabilir (#66)."""
+        path = self.db_path
+        demo_business = seed_demo_data(path)["business_id"]
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            connection.executescript("""
+                INSERT INTO businesses (id, name) VALUES (50, 'Gerçek İşletme');
+                INSERT INTO users (id, username, password_hash, business_id) VALUES (50, 'sahip', 'x', 50);
+                INSERT INTO business_members (business_id, user_id, role) VALUES (50, 50, 'admin');
+                INSERT INTO business_members (business_id, user_id, role) SELECT 50, id, 'admin' FROM users WHERE username = 'user';
+                INSERT INTO customers (business_id, name) VALUES (50, 'Gerçek Müşteri');
+                UPDATE users SET business_id = 50 WHERE username = 'user';
+            """)
+        self.assertEqual(seed_demo_data(path, reset=True)["business_id"], demo_business)
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            self.assertEqual(connection.execute("SELECT name FROM customers WHERE business_id = 50").fetchall(), [("Gerçek Müşteri",)])
+            # Demo işletmesine başkası da katılmışsa orası da artık gerçek kayıt taşıyor olabilir.
+            connection.execute("INSERT INTO business_members (business_id, user_id, role) VALUES (?, 50, 'editor')", (demo_business,))
+            connection.commit()
+        self.assertNotIn(seed_demo_data(path, reset=True)["business_id"], (50, demo_business))
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM customers WHERE business_id = ?", (demo_business,)).fetchone(), (6,))
+
+    def test_demo_user_signs_in_to_the_seeded_records(self):
+        server.DB_PATH = self.db_path
+        seed_demo_data(self.db_path)
+        server.clear_rate_limits()
+        client = server.app.test_client()
+        res = client.post("/api/auth/login", json={"username": seed_demo.DEMO_USERNAME, "password": seed_demo.DEMO_PASSWORD})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(client.get("/api/customers").get_json()), 6)
+
     def test_personal_account_named_like_the_demo_user_is_never_reset(self):
         self.add_account("user", "guclu_sifre_1")
         before = self.snapshot()

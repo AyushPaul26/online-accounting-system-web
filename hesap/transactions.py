@@ -6,7 +6,7 @@ import re
 from flask import Blueprint, jsonify, request, session
 
 from hesap.dates import validate_date, validate_month
-from hesap.db import db, lock_for_write, search_pattern
+from hesap.db import author_columns, db, lock_for_write, search_pattern
 from hesap.pagination import load_list, requested_page
 from hesap.security import login_required
 
@@ -21,8 +21,9 @@ LOCKED_TRANSACTION_MESSAGES = {
 }
 
 # as_record bu sütunları bekler; liste ve CSV aynı tabloları, filtreyi ve sırayı kullanır.
-TRANSACTION_COLUMNS = """t.id, t.type, t.amount_cents, t.transaction_date,
-           t.description, c.name AS category, COALESCE(ip.invoice_id, ir.invoice_id) AS invoice_id"""
+TRANSACTION_COLUMNS = f"""t.id, t.type, t.amount_cents, t.transaction_date,
+           t.description, c.name AS category, COALESCE(ip.invoice_id, ir.invoice_id) AS invoice_id,
+           {author_columns('t')}"""
 TRANSACTION_TABLES = """
     FROM transactions t JOIN categories c ON c.id = t.category_id
     LEFT JOIN invoice_payments ip ON ip.transaction_id = t.id
@@ -80,9 +81,9 @@ def as_record(row):
     record = {
         "id": row["id"], "type": row["type"], "cents": row["amount_cents"],
         "date": row["transaction_date"], "category": row["category"],
-        "description": row["description"],
+        "description": row["description"], "created_by": row["created_by"], "updated_by": row["updated_by"],
     }
-    if "invoice_id" in row.keys() and row["invoice_id"] is not None:
+    if row["invoice_id"] is not None:
         record["invoice_id"] = row["invoice_id"]  # bu kayıt bir fatura tahsilatından veya iadesinden doğdu
     return record
 
@@ -126,9 +127,15 @@ def insert_transaction(connection, business_id, values):
     kind, cents, tx_date, category, description = values
     return connection.execute("""
         INSERT INTO transactions
-            (business_id, category_id, type, amount_cents, transaction_date, description)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (business_id, category_id(connection, business_id, kind, category), kind, cents, tx_date, description)).lastrowid
+            (business_id, category_id, type, amount_cents, transaction_date, description, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (business_id, category_id(connection, business_id, kind, category), kind, cents, tx_date, description,
+          session["user_id"])).lastrowid
+
+
+def find_transaction(connection, transaction_id):
+    return connection.execute(
+        f"SELECT {TRANSACTION_COLUMNS} {TRANSACTION_TABLES} WHERE t.id = ?", (transaction_id,)).fetchone()
 
 
 def locked_message(connection, transaction_id, business_id):
@@ -162,11 +169,7 @@ def create_transaction():
         with db() as connection:
             lock_for_write(connection)  # kategori, kayıt yazılana kadar silinemesin
             record_id = insert_transaction(connection, session["business_id"], values)
-            row = connection.execute("""
-                SELECT t.id, t.type, t.amount_cents, t.transaction_date,
-                       t.description, c.name AS category
-                FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=?
-            """, (record_id,)).fetchone()
+            row = find_transaction(connection, record_id)
         return jsonify(as_record(row)), 201
     except ValueError as error:
         return jsonify(error=str(error)), 400
@@ -186,16 +189,12 @@ def update_transaction(transaction_id):
             cat_id = category_id(connection, business_id, kind, category)
             cursor = connection.execute("""
                 UPDATE transactions SET category_id=?, type=?, amount_cents=?, transaction_date=?,
-                    description=?, updated_at=CURRENT_TIMESTAMP
+                    description=?, updated_at=CURRENT_TIMESTAMP, updated_by=?
                 WHERE id=? AND business_id=?
-            """, (cat_id, kind, cents, tx_date, description, transaction_id, business_id))
+            """, (cat_id, kind, cents, tx_date, description, session["user_id"], transaction_id, business_id))
             if cursor.rowcount == 0:
                 return jsonify(error="İşlem bulunamadı."), 404
-            row = connection.execute("""
-                SELECT t.id, t.type, t.amount_cents, t.transaction_date,
-                       t.description, c.name AS category
-                FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=?
-            """, (transaction_id,)).fetchone()
+            row = find_transaction(connection, transaction_id)
         return jsonify(as_record(row))
     except ValueError as error:
         return jsonify(error=str(error)), 400

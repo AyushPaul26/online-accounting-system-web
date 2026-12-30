@@ -24,6 +24,7 @@ SCHEMA_PATH = ROOT_DIR / "database" / "schema.sql"
 INVALID_TEXT = "Gönderilen metin geçersiz bir Unicode veya kontrol karakteri içeriyor."
 WRONG_LOGIN = "Kullanıcı adı veya şifre hatalı."
 WRONG_CODE = "Kullanıcı adı veya kurtarma kodu hatalı."
+WRONG_INVITE = "Davet kodu geçersiz, kullanılmış veya süresi dolmuş."
 WRONG_PASSWORD = "Mevcut şifre hatalı."
 BAD_NEW_PASSWORD = "Şifre geçersiz bir karakter içeriyor."
 PASSWORD = "eski_sifre_123"
@@ -58,6 +59,10 @@ JSON_ENDPOINTS = {
     ("POST", "/api/invoices/<int:invoice_id>/cancel"): {"refund_cents": 0},
     ("POST", "/api/categories"): {"name": "Danışmanlık", "type": "income"},
     ("PUT", "/api/categories/<int:category_id>"): {"name": "Danışmanlık", "type": "income"},
+    ("PUT", "/api/members/<int:user_id>"): {"role": "editor"},
+    ("POST", "/api/invites"): {"role": "editor"},
+    ("POST", "/api/businesses/join"): {"code": "0000-0000-0000-0000"},
+    ("POST", "/api/businesses/switch"): {"business_id": 1},
 }
 # Kimlik doğrulama uçları kendi mesajlarını korur: alan -> (durum kodu, mesaj).
 AUTH_ENDPOINTS = {
@@ -65,9 +70,9 @@ AUTH_ENDPOINTS = {
         {"username": "test", "password": PASSWORD},
         {"username": (401, WRONG_LOGIN), "password": (401, WRONG_LOGIN)}),
     ("POST", "/api/auth/register"): (
-        {"username": "yeni", "password": PASSWORD},
+        {"username": "yeni", "password": PASSWORD, "invite_code": "0000-0000-0000-0000"},
         {"username": (400, "Kullanıcı adı 3–40 karakter olmalı; İngilizce harf, sayı veya _ kullanın."),
-         "password": (400, BAD_NEW_PASSWORD)}),
+         "password": (400, BAD_NEW_PASSWORD), "invite_code": (400, WRONG_INVITE)}),
     ("POST", "/api/auth/password"): (
         {"current_password": PASSWORD, "new_password": "yeni_sifre_123"},
         {"current_password": (403, WRONG_PASSWORD), "new_password": (400, BAD_NEW_PASSWORD)}),
@@ -85,6 +90,9 @@ ENDPOINTS_WITHOUT_BODY = {
     ("DELETE", "/api/invoices/<int:invoice_id>/payments/<int:payment_id>"),
     ("DELETE", "/api/invoices/<int:invoice_id>/refunds/<int:refund_id>"),
     ("DELETE", "/api/transactions/<int:transaction_id>"),
+    ("DELETE", "/api/members/<int:user_id>"),
+    ("DELETE", "/api/members/me"),
+    ("DELETE", "/api/invites/<int:invite_id>"),
 }
 
 

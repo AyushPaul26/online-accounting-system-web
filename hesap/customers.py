@@ -5,7 +5,7 @@ import re
 from flask import Blueprint, jsonify, request, session
 
 from hesap.billing import validate_billing_details
-from hesap.db import db, search_pattern
+from hesap.db import author_columns, db, search_pattern
 from hesap.pagination import load_list, requested_page
 from hesap.security import login_required
 
@@ -13,7 +13,8 @@ from hesap.security import login_required
 bp = Blueprint("customers", __name__)
 
 # as_customer bu sütunları bekler.
-CUSTOMER_COLUMNS = "id, name, email, phone, address, tax_office, tax_number, created_at"
+CUSTOMER_COLUMNS = f"""id, name, email, phone, address, tax_office, tax_number, created_at,
+    {author_columns('customers')}"""
 CUSTOMER_ORDER = "ORDER BY name COLLATE NOCASE ASC, id ASC"
 
 
@@ -27,6 +28,8 @@ def as_customer(row):
         "tax_office": row["tax_office"],
         "tax_number": row["tax_number"],
         "created_at": row["created_at"],
+        "created_by": row["created_by"],
+        "updated_by": row["updated_by"],
     }
 
 
@@ -108,9 +111,9 @@ def get_customer(customer_id):
 def insert_customer(connection, business_id, details):
     """Store what ``validate_customer`` returned; return the new id."""
     return connection.execute("""
-        INSERT INTO customers (business_id, name, email, phone, address, tax_office, tax_number)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (business_id, *details)).lastrowid
+        INSERT INTO customers (business_id, name, email, phone, address, tax_office, tax_number, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (business_id, *details, session["user_id"])).lastrowid
 
 
 @bp.post("/api/customers")
@@ -139,9 +142,9 @@ def update_customer(customer_id):
         with db() as connection:
             cursor = connection.execute("""
                 UPDATE customers
-                SET name=?, email=?, phone=?, address=?, tax_office=?, tax_number=?
+                SET name=?, email=?, phone=?, address=?, tax_office=?, tax_number=?, updated_by=?
                 WHERE id=? AND business_id=?
-            """, (*details, customer_id, business_id))
+            """, (*details, session["user_id"], customer_id, business_id))
             if cursor.rowcount == 0:
                 return jsonify(error="Müşteri bulunamadı."), 404
             row = connection.execute(f"""

@@ -5,7 +5,7 @@ import secrets
 import threading
 import time
 
-from flask import current_app, jsonify, request, session
+from flask import current_app, g, jsonify, request, session
 
 from hesap.db import db
 
@@ -123,27 +123,73 @@ def start_session(user):
         session[field] = user[field]
 
 
+ROLES = ("admin", "editor", "viewer")
+
+
 def has_valid_session():
-    """True when the cookie still matches the user and business in the database.
+    """True when the cookie still matches the user, who is still a member of the business.
 
     SQLite can hand out a deleted id again, so ids alone do not prove identity;
-    the random ``users.session_key`` does.
+    the random ``users.session_key`` does. The role is kept in ``g.role``.
     """
     user_id, business_id, session_key = (session.get(k) for k in ("user_id", "business_id", "session_key"))
     if not user_id or not business_id or not isinstance(session_key, str) or not session_key:
         return False
     with db() as connection:
-        user = connection.execute(
-            "SELECT session_key FROM users WHERE id = ? AND business_id = ?", (user_id, business_id)
-        ).fetchone()
-    return user is not None and secrets.compare_digest(user["session_key"].encode(), session_key.encode())
+        member = connection.execute("""
+            SELECT u.session_key, m.role FROM users u JOIN business_members m ON m.user_id = u.id
+            WHERE u.id = ? AND m.business_id = ?
+        """, (user_id, business_id)).fetchone()
+    if member is None or not secrets.compare_digest(member["session_key"].encode(), session_key.encode()):
+        return False
+    g.role = member["role"]
+    return True
 
 
-def login_required(function):
+def _with_session(function, denied):
+    """Run ``function`` for a signed-in member unless ``denied()`` returns a (message, status) pair."""
     @wraps(function)
     def wrapped(*args, **kwargs):
         if not has_valid_session():
             session.clear()
             return jsonify(error="Oturum açmanız gerekiyor."), 401
+        error = denied()
+        if error:
+            return jsonify(error=error[0]), error[1]
         return function(*args, **kwargs)
     return wrapped
+
+
+def _wrong_business():
+    """The cookie is shared by all tabs: a tab that shows another business must not read or write this one."""
+    shown = request.headers.get("X-Business-Id")
+    if shown and shown != str(session["business_id"]):
+        return "Başka bir sekmede işletme değiştirildi. Sayfayı yenileyin.", 409
+    return None
+
+
+def _record_access_denied():
+    if g.role == "viewer" and request.method not in ("GET", "HEAD"):
+        return "Bu işletmede yalnızca görüntüleme yetkiniz var.", 403
+    return _wrong_business()
+
+
+def _admin_access_denied():
+    if g.role != "admin":
+        return "Bu işlem için yönetici yetkisi gerekir.", 403
+    return _wrong_business()
+
+
+def login_required(function):
+    """For the data of the open business: every member reads, admins and editors also write."""
+    return _with_session(function, _record_access_denied)
+
+
+def admin_required(function):
+    """For the settings, members and invitations of the open business."""
+    return _with_session(function, _admin_access_denied)
+
+
+def account_required(function):
+    """For the user's own account, whatever their role in the open business is."""
+    return _with_session(function, lambda: None)

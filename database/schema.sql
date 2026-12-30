@@ -18,10 +18,30 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     username TEXT NOT NULL COLLATE NOCASE UNIQUE,
     password_hash TEXT NOT NULL,
-    business_id INTEGER NOT NULL UNIQUE REFERENCES businesses(id) ON DELETE CASCADE,
+    business_id INTEGER REFERENCES businesses(id) ON DELETE SET NULL, -- son açılan işletme; yetki business_members'tadır
     session_key TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))), -- oturum çerezini bu kullanıcıya bağlar
     recovery_code_hash TEXT, -- tek kullanımlık kurtarma kodunun özeti; NULL: kod alınmamış
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Kullanıcının işletmedeki rolü. Yönetici her şeyi, düzenleyici kayıtları değiştirir; viewer yalnızca görür.
+CREATE TABLE IF NOT EXISTS business_members (
+    business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (business_id, user_id)
+);
+
+-- Tek kullanımlık davet kodları; kod kullanılınca satır silinir.
+CREATE TABLE IF NOT EXISTS business_invites (
+    id INTEGER PRIMARY KEY,
+    business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -44,12 +64,15 @@ CREATE TABLE IF NOT EXISTS transactions (
         transaction_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
     ),
     description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (category_id, business_id, type)
         REFERENCES categories(id, business_id, type)
 );
 
+CREATE INDEX IF NOT EXISTS idx_business_members_user ON business_members (user_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_business_date
     ON transactions (business_id, transaction_date DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_business_type_date
@@ -64,6 +87,8 @@ CREATE TABLE IF NOT EXISTS customers (
     address TEXT NOT NULL DEFAULT '',
     tax_office TEXT NOT NULL DEFAULT '',
     tax_number TEXT NOT NULL DEFAULT '', -- 10 hane: vergi no, 11 hane: T.C. kimlik no
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (id, business_id)
 );
@@ -78,6 +103,8 @@ CREATE TABLE IF NOT EXISTS invoices (
     status TEXT NOT NULL DEFAULT 'unpaid'
         CHECK (status IN ('unpaid', 'partially_paid', 'paid', 'cancelled')),
     cancelled_at TEXT, -- NULL: iptal edilmedi veya bu sütundan önce iptal edildi
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (customer_id, business_id)
         REFERENCES customers(id, business_id),
@@ -126,6 +153,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
     payment_date TEXT NOT NULL,
     transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (invoice_id, business_id)
         REFERENCES invoices(id, business_id)
@@ -139,6 +167,7 @@ CREATE TABLE IF NOT EXISTS invoice_refunds (
     amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
     refund_date TEXT NOT NULL,
     transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (invoice_id, business_id)
         REFERENCES invoices(id, business_id)

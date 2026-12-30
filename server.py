@@ -11,7 +11,9 @@ from hesap.config import load_dotenv, trusted_proxy_count
 from hesap.db import ensure_database_schema
 
 # Testlerin ve e2e altyapısının ``server.X`` olarak kullandığı adlar (bkz. _ServerModule).
-from hesap.auth import check_password, hash_password, normalize_recovery_code, starter_categories  # noqa: F401
+from database.init_db import starter_categories  # noqa: F401
+from hesap.auth import check_password, hash_password  # noqa: F401
+from hesap.codes import normalize_code as normalize_recovery_code  # noqa: F401
 from hesap.config import ROOT, SECRET_KEY_PLACEHOLDER, load_secret_key  # noqa: F401
 from hesap.customers import as_customer  # noqa: F401
 from hesap.dates import ZoneInfo, ZoneInfoNotFoundError, datetime, load_app_timezone, today_local  # noqa: F401

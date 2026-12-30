@@ -234,7 +234,7 @@ class DeleteTests(CategoryCase):
 
         def state():
             summary = self.client.get("/api/dashboard/summary?year=2026&month=11").get_json()
-            records = [{key: value for key, value in record.items() if key != "category"}
+            records = [{key: value for key, value in record.items() if key not in ("category", "updated_by")}
                        for record in self.client.get("/api/transactions").get_json()]
             return (summary["cards"], summary["charts"], records, self.client.get(f"/api/invoices/{invoice_id}").get_json(),
                     self.query("SELECT * FROM invoice_payments"), other.get("/api/transactions").get_json())

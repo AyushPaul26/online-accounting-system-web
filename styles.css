@@ -2909,3 +2909,74 @@ form [aria-invalid="true"],
 #report-month-rows td {
   white-space: nowrap;
 }
+
+/* Üyeler ve roller */
+body[data-role="viewer"] .can-edit,
+body:is([data-role="viewer"], [data-role="editor"]) .admin-only {
+  display: none;
+}
+.record-author {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 400;
+}
+.business-switch {
+  display: block;
+  margin: -8px 0 20px;
+  font-size: 12px;
+}
+.business-switch[hidden] {
+  display: none;
+}
+.business-switch select,
+.category-actions select {
+  height: 38px;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+}
+.business-switch select {
+  width: 100%;
+  margin-top: 6px;
+}
+.settings-subtitle {
+  margin: 24px 0 0;
+  font-size: 14px;
+}
+.settings-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.settings-inline-form label {
+  flex: 1 1 220px;
+  margin: 0;
+}
+.settings-section .category-actions {
+  align-items: center;
+}
+.invite-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+.invite-result[hidden] {
+  display: none;
+}
+.invite-result .field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.invite-code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 18px;
+  letter-spacing: 1px;
+}

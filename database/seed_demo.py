@@ -38,29 +38,38 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
 
 
 def ensure_demo_account(connection: sqlite3.Connection) -> int:
-    """Return the demo user's own business, creating both when missing.
+    """Return the business that only the demo user belongs to, creating what is missing.
 
     Demo data never goes into another account: the first business in the file may
     belong to a real user, and somebody may have registered the name themselves.
+    A business that the demo user shares with others is not touched either.
     """
     user = connection.execute(
-        "SELECT business_id, password_hash FROM users WHERE username = ?", (DEMO_USERNAME,)
+        "SELECT id, password_hash FROM users WHERE username = ?", (DEMO_USERNAME,)
     ).fetchone()
-    if user is None:
-        business_id = connection.execute(
-            "INSERT INTO businesses (name) VALUES (?)", ("Atölye İşletmem",)
-        ).lastrowid
-        connection.execute(
-            "INSERT INTO users (username, password_hash, business_id, session_key) VALUES (?, ?, ?, ?)",
-            (DEMO_USERNAME, hash_password(DEMO_PASSWORD), business_id, secrets.token_hex(16)),
-        )
-    elif check_password(user["password_hash"], DEMO_PASSWORD):
-        business_id = user["business_id"]
-    else:
+    if user is not None and not check_password(user["password_hash"], DEMO_PASSWORD):
         raise SeedError(
             f"'{DEMO_USERNAME}' adlı hesabın şifresi demo şifresi değil; bu gerçek bir hesap olabilir. "
             "Hiçbir kayıt değiştirilmedi."
         )
+    user_id = user["id"] if user else connection.execute(
+        "INSERT INTO users (username, password_hash, session_key) VALUES (?, ?, ?)",
+        (DEMO_USERNAME, hash_password(DEMO_PASSWORD), secrets.token_hex(16)),
+    ).lastrowid
+    own = connection.execute(
+        """
+        SELECT business_id FROM business_members m WHERE user_id = ? AND NOT EXISTS (
+            SELECT 1 FROM business_members other WHERE other.business_id = m.business_id AND other.user_id <> m.user_id
+        ) ORDER BY rowid LIMIT 1
+        """, (user_id,)
+    ).fetchone()
+    if own is not None:
+        business_id = own["business_id"]
+    else:
+        business_id = connection.execute("INSERT INTO businesses (name) VALUES (?)", ("Atölye İşletmem",)).lastrowid
+        connection.execute(
+            "INSERT INTO business_members (business_id, user_id, role) VALUES (?, ?, 'admin')", (business_id, user_id))
+    connection.execute("UPDATE users SET business_id = ? WHERE id = ?", (business_id, user_id))
     starter_categories(connection, business_id)
     return business_id
 

@@ -12,6 +12,11 @@ def sign_in(client, business_id):
         user = connection.execute(
             "SELECT id, username, business_id, session_key FROM users WHERE business_id = ?", (business_id,)
         ).fetchone()
+        is_member = "SELECT 1 FROM business_members WHERE business_id = ? AND user_id = ?"
+        if not connection.execute(is_member, (business_id, user[0])).fetchone():
+            connection.execute(
+                "INSERT OR IGNORE INTO business_members (business_id, user_id, role) VALUES (?, ?, 'admin')", (business_id, user[0]))
+            connection.commit()
     with client.session_transaction() as sess:
         sess["user_id"], sess["username"], sess["business_id"], sess["session_key"] = user
 

@@ -10,7 +10,9 @@ Tüm parasal değerler kayan nokta yuvarlama hatalarını önlemek için **kuru�
 
 ```mermaid
 erDiagram
-    businesses ||--|| users : "sahiptir"
+    businesses ||--|{ business_members : "üyeleri"
+    users ||--o{ business_members : "üyelikleri"
+    businesses ||--o{ business_invites : "davet eder"
     businesses ||--o{ categories : "tanımlar"
     businesses ||--o{ transactions : "kaydeder"
     businesses ||--o{ customers : "yönetir"
@@ -43,10 +45,25 @@ erDiagram
         INTEGER id PK
         TEXT username UK
         TEXT password_hash
-        INTEGER business_id FK
+        INTEGER business_id FK "son açılan işletme, NULL olabilir"
         TEXT session_key
         TEXT recovery_code_hash "NULL olabilir"
         TEXT created_at
+    }
+    business_members {
+        INTEGER business_id PK, FK
+        INTEGER user_id PK, FK
+        TEXT role "admin | editor | viewer"
+        TEXT created_at
+    }
+    business_invites {
+        INTEGER id PK
+        INTEGER business_id FK
+        TEXT code_hash UK
+        TEXT role
+        INTEGER created_by FK
+        TEXT created_at
+        TEXT expires_at "7 gün sonra"
     }
     categories {
         INTEGER id PK
@@ -62,6 +79,8 @@ erDiagram
         INTEGER amount_cents
         TEXT transaction_date "YYYY-MM-DD"
         TEXT description
+        INTEGER created_by FK
+        INTEGER updated_by FK
     }
     customers {
         INTEGER id PK
@@ -73,6 +92,8 @@ erDiagram
         TEXT tax_office
         TEXT tax_number "10 veya 11 hane"
         TEXT created_at
+        INTEGER created_by FK
+        INTEGER updated_by FK
     }
     invoices {
         INTEGER id PK
@@ -83,6 +104,8 @@ erDiagram
         TEXT due_date "YYYY-MM-DD"
         TEXT status "unpaid | partially_paid | paid | cancelled"
         TEXT cancelled_at "NULL olabilir"
+        INTEGER created_by FK
+        INTEGER updated_by FK
     }
     invoice_refunds {
         INTEGER id PK
@@ -91,6 +114,7 @@ erDiagram
         INTEGER amount_cents
         TEXT refund_date "YYYY-MM-DD"
         INTEGER transaction_id FK "gider kaydı"
+        INTEGER created_by FK
         TEXT created_at
     }
     invoice_items {
@@ -122,6 +146,7 @@ erDiagram
         INTEGER amount_cents
         TEXT payment_date "YYYY-MM-DD"
         INTEGER transaction_id FK
+        INTEGER created_by FK
     }
 ```
 
@@ -131,10 +156,21 @@ erDiagram
 
 - **Temel Adres (Base URL):** `http://127.0.0.1:5500`
 - **Veri Biçimi:** İstek ve yanıt gövdeleri `Content-Type: application/json` biçimindedir.
-- **Kimlik Doğrulama:** `register`, `login`, `recover` ve `logout` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. hesap silinmişse veya şifre başka bir oturumdan değiştirilmiş ya da kurtarma koduyla yenilenmişse) oturum temizlenir ve `401 Unauthorized` döner:
+- **Kimlik Doğrulama:** `register`, `login`, `recover` ve `logout` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme üyeliği ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. kullanıcı işletmeden çıkarılmışsa veya şifre başka bir oturumdan değiştirilmiş ya da kurtarma koduyla yenilenmişse) oturum temizlenir ve `401 Unauthorized` döner:
   ```json
   { "error": "Oturum açmanız gerekiyor." }
   ```
+- **Roller:** Kullanıcının açık işletmedeki rolü her istekte veritabanından okunur; rol değişikliği açık oturuma hemen uygulanır.
+
+  | Rol | Yetki |
+  |---|---|
+  | `viewer` (salt okunur) | Bütün `GET` uçları ve indirmeler. Kayıt değiştiren uçlar `403` ve `Bu işletmede yalnızca görüntüleme yetkiniz var.` döner. |
+  | `editor` (düzenleyici) | Ek olarak işlem, kategori, müşteri, fatura, tahsilat, iade ve CSV aktarma. |
+  | `admin` (yönetici) | Ek olarak işletme bilgilerini değiştirme, üye ve davet yönetimi. Diğer roller bu uçlarda `403` ve `Bu işlem için yönetici yetkisi gerekir.` alır. |
+
+  Kendi hesabıyla ilgili uçlar (`/api/auth/*`, `/api/businesses/*`, `DELETE /api/members/me`) her role açıktır.
+- **Açık İşletme (`X-Business-Id`, isteğe bağlı başlık):** Oturum çerezi bütün sekmelerde ortaktır. İstemci, gösterdiği işletmenin numarasını bu başlıkla gönderirse ve oturumda artık başka bir işletme açıksa istek `409` ile reddedilir; eski sekme yanlış işletmeye kayıt yazamaz.
+- **Ekleyen ve Değiştiren:** İşlem, müşteri ve fatura nesnelerinde `created_by` ve `updated_by`, tahsilat ve iadelerde `created_by` kullanıcı adını verir. Bu özellikten önceki kayıtlarda ve hiç değiştirilmemiş kayıtların `updated_by` alanında değer `null` olur.
 - **Hata Yanıtları:** Doğrulama hatalarında `400 Bad Request`, bulunamayan kayıtlarda `404 Not Found`, çakışmalarda (aynı fatura no veya ilişkili kayıt silme engeli) `409 Conflict` ve `{"error": "Açıklayıcı Türkçe mesaj"}` döner. Veritabanı başka bir yazma işlemi nedeniyle kilitliyse de `409` döner; istek kısa süre sonra tekrarlanabilir. JSON nesnesi bekleyen uçlar başka türde (dizi, metin, sayı) veya bozuk gövdeye `400` döner. `/api/*` altındaki `404`, `405` ve `500` yanıtları da aynı JSON biçimindedir.
 - **Geçersiz Karakterler:** JSON gövdesindeki herhangi bir metin (iç içe alanlar ve alan adları dahil) eşi olmayan bir vekil karakter (`"\ud800"`) veya `\u0000` içeriyorsa istek `400` ile reddedilir ve hiçbir şey kaydedilmez. Emoji ve geçerli vekil çiftleri (`"\ud83d\ude00"`) kabul edilir. `/api/auth/*` uçları bu karakterleri kendi kurallarıyla yanıtlar: girişte bilinmeyen kullanıcıyla aynı `401`, kurtarmada hatalı kodla aynı `403`. Arama metnindeki (`q`) çözülemeyen baytlar (`%FF`) ve `%00` hata vermez, hiçbir kayıtla eşleşmez.
 - **Tarihler:** Gecikme (`is_overdue`, `overdue`) ve varsayılan dönem hesapları sunucunun saat diliminden bağımsız olarak Türkiye tarihine (`Europe/Istanbul`) göre yapılır. `created_at` alanları UTC'dir (`YYYY-MM-DD HH:MM:SS`); istemci gösterirken yerel saate çevirmelidir.
@@ -155,7 +191,7 @@ Son sayfadan büyük `page` hata değildir: `items` boş, `total` doğru döner.
 ## 3. Kimlik Doğrulama (`Auth`) Uçları
 
 ### `POST /api/auth/register`
-Yeni kullanıcı ve işletme hesabı oluşturur, varsayılan gelir/gider kategorilerini tanımlar ve otomatik oturum açar. Yanıttaki `recovery_code` yalnızca bir kez gösterilir (aşağıdaki **Kurtarma Kodu** bölümüne bakın).
+Yeni kullanıcı oluşturur ve otomatik oturum açar. `invite_code` verilmezse (veya boşsa) kullanıcı için varsayılan kategorileri olan yeni bir işletme açılır ve kullanıcı onun yöneticisi olur. Geçerli bir [davet kodu](#davet-kodu) verilirse yeni işletme açılmaz, kullanıcı davet edildiği işletmeye katılır; kod geçersizse `400` döner ve hesap açılmaz. Yanıttaki `recovery_code` yalnızca bir kez gösterilir (aşağıdaki **Kurtarma Kodu** bölümüne bakın).
 - **İstek Gövdesi:**
   ```json
   {
@@ -174,7 +210,7 @@ Yeni kullanıcı ve işletme hesabı oluşturur, varsayılan gelir/gider kategor
 - **Şifre Kuralı:** 8–128 karakter; uymayan şifre `400` alır. Aynı kural şifre değiştirmede ve hesap kurtarmada da geçerlidir.
 
 ### `POST /api/auth/login`
-Mevcut kullanıcı ile oturum açar.
+Mevcut kullanıcı ile oturum açar ve en son açılan işletmesini açar. Kullanıcının hiç işletmesi kalmamışsa (tek üyeliğinden çıkarılmışsa) boş bir işletme oluşturulur.
 - **İstek Gövdesi:** `{"username": "user", "password": "user"}`
 - **Başarılı Yanıt (`200 OK`):** `{"username": "user"}`
 - **Demo Hesabı (`403 Forbidden`):** `HESAP_HTTPS=1` iken varsayılan demo şifresiyle giriş engellenir.
@@ -218,8 +254,20 @@ Aktif oturumu sonlandırır.
 - **Başarılı Yanıt (`200 OK`):** `{"ok": true}`
 
 ### `GET /api/auth/me`
-Oturumdaki kullanıcıyı, **kendi işletmesinin adını** (kenar çubuğunda gösterilir) ve kurtarma kodu olup olmadığını döner. Oturum yoksa `401`.
-- **Başarılı Yanıt (`200 OK`):** `{"username": "user", "business_name": "Atölye İşletmem", "has_recovery_code": false}`
+Oturumdaki kullanıcıyı, açık işletmeyi, kullanıcının oradaki rolünü, bütün işletmelerini ve kurtarma kodu olup olmadığını döner. Oturum yoksa `401`.
+- **Başarılı Yanıt (`200 OK`):**
+  ```json
+  {
+    "username": "user",
+    "business_id": 1,
+    "business_name": "Atölye İşletmem",
+    "role": "admin",
+    "is_shared": false,
+    "businesses": [{ "id": 1, "name": "Atölye İşletmem", "role": "admin" }],
+    "has_recovery_code": false
+  }
+  ```
+  `is_shared`, işletmenin başka üyesi veya başkasının eklediği ya da değiştirdiği bir kaydı varsa `true` olur; arayüz ekleyen bilgisini yalnızca o zaman gösterir.
 
 ---
 
@@ -239,11 +287,29 @@ Oturumdaki işletmenin faturalarda görünen bilgilerini döner. Girilmemiş ala
   ```
 
 ### `PUT /api/business`
-İşletme bilgilerini değiştirir. Gövde ve yanıt (`200 OK`) `GET` ile aynı biçimdedir. Verilmeyen veya `null` olan isteğe bağlı alan boşaltılır. Daha önce kesilmiş faturalardaki [satıcı bilgisi](#faturadaki-taraf-bilgileri) değişmez.
+İşletme bilgilerini değiştirir; yalnızca yönetici. Gövde ve yanıt (`200 OK`) `GET` ile aynı biçimdedir. Verilmeyen veya `null` olan isteğe bağlı alan boşaltılır. Daha önce kesilmiş faturalardaki [satıcı bilgisi](#faturadaki-taraf-bilgileri) değişmez.
 - `name` zorunludur: 1–100 karakter, tek satır.
 - `address`, `tax_office` ve `tax_number` aşağıdaki kurallara uyar.
 - `invoice_prefix` yeni [fatura numaralarının](#fatura-numarası) başıdır: 1–10 harf veya rakam. Verilmezse kayıtlı ön ek kalır.
 - **Geçersiz İstek (`400 Bad Request`):** Kurallardan birine uyulmazsa hiçbir alan değişmez.
+
+### Üyeler
+
+Bir kullanıcı birden çok işletmeye, bir işletme birden çok kullanıcıya bağlı olabilir. Oturumda her zaman tek bir işletme açıktır ve bütün veri uçları onunla sınırlıdır. Her işletmede en az bir yönetici kalır: son yöneticiyi çıkarma, ayrılması veya rolünün düşürülmesi `409` alır.
+
+- **`GET /api/members`** (her rol): `[{"user_id": 1, "username": "user", "role": "admin", "created_at": "2026-11-09 15:30:00", "is_self": true}]`
+- **`PUT /api/members/<user_id>`** (yönetici): `{"role": "editor"}` ile rolü değiştirir. Bilinmeyen rol `400`, üye olmayan kullanıcı `404` alır.
+- **`DELETE /api/members/<user_id>`** (yönetici): Üyeyi çıkarır. Oturumları bir sonraki istekte `401` alır; eklediği kayıtlar kalır.
+- **`DELETE /api/members/me`** (her rol): Açık işletmeden ayrılır; kullanıcının başka bir işletmesi, yoksa boş yeni bir işletme açılır.
+
+### Davet Kodu
+Kurtarma koduyla aynı biçimdedir (`XXXX-XXXX-XXXX-XXXX`, 80 bit). Bir kez kullanılır, 7 gün geçerlidir ve yalnızca özeti saklanır; bu yüzden sonradan yeniden gösterilemez.
+
+- **`POST /api/invites`** (yönetici): `{"role": "viewer"}` ile kod oluşturur. Yanıt (`201 Created`): `{"id": 3, "code": "7K3M-Q9XT-04BD-WZ5H", "role": "viewer", "created_at": "…", "expires_at": "…"}`
+- **`GET /api/invites`** (yönetici): Kullanılmamış ve süresi dolmamış davetler (`id`, `role`, `created_at`, `expires_at`, `created_by`); kodun kendisi dönmez.
+- **`DELETE /api/invites/<id>`** (yönetici): Daveti iptal eder.
+- **`POST /api/businesses/join`** (oturum açmış kullanıcı): `{"code": "7K3M-Q9XT-04BD-WZ5H"}` ile işletmeye katılır ve onu açar. Yanıt: `{"business_id": 2, "business_name": "…", "message": "…"}`. Geçersiz, kullanılmış veya süresi dolmuş kod `400` alır. Kullanıcı zaten üyeyse `409` döner ve kod harcanmaz.
+- **`POST /api/businesses/switch`**: `{"business_id": 1}` ile kullanıcının başka bir işletmesini açar; üye olmadığı işletme `404` alır. Seçim, sonraki girişlerde de geçerlidir.
 
 ### Adres ve Vergi Bilgisi Kuralları
 İşletme ve müşteride aynıdır; üç alan da isteğe bağlı metindir. Baştaki ve sondaki boşluklar silinir.
@@ -276,7 +342,9 @@ Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (e
       "cents": 1500000,
       "date": "2026-11-05",
       "category": "Hizmet geliri",
-      "description": "Web tasarım projesi"
+      "description": "Web tasarım projesi",
+      "created_by": "user",
+      "updated_by": null
     }
   ]
   ```
@@ -480,7 +548,7 @@ Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden e
   ```
 
 ### `GET /api/invoices/<id>`
-Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) (`vat_breakdown`), tahsilat (`payments`) ve iade (`refunds`: `id`, `amount_cents`, `refund_date`, `transaction_id`, `created_at`) geçmişini ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
+Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) (`vat_breakdown`), tahsilat (`payments`) ve iade (`refunds`: `id`, `amount_cents`, `refund_date`, `transaction_id`, `created_at`, `created_by`) geçmişini ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   {

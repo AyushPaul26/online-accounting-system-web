@@ -8,7 +8,7 @@ from hesap.dates import MONTH_NAMES_TR, date_text, today_local
 from hesap.db import db
 from hesap.invoices import INVOICE_BALANCE_SQL, INVOICE_SELECT
 from hesap.security import login_required
-from hesap.transactions import as_record
+from hesap.transactions import TRANSACTION_COLUMNS, TRANSACTION_TABLES, as_record
 
 
 bp = Blueprint("summary", __name__)
@@ -95,11 +95,8 @@ def load_report(connection, business_id, date_from, date_to, today):
         })
 
     # 4. Dönemin en son 5 finansal hareketi
-    recent_tx_rows = connection.execute("""
-        SELECT t.id, t.type, t.amount_cents, t.transaction_date,
-               t.description, c.name AS category
-        FROM transactions t
-        JOIN categories c ON c.id = t.category_id
+    recent_tx_rows = connection.execute(f"""
+        SELECT {TRANSACTION_COLUMNS} {TRANSACTION_TABLES}
         WHERE t.business_id = ? AND t.transaction_date BETWEEN ? AND ?
         ORDER BY t.transaction_date DESC, t.id DESC
         LIMIT 5
