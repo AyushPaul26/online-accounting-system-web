@@ -192,6 +192,7 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 tx_count += 1
 
         # 3. Örnek Faturalar, Kalemleri ve Tahsilatları
+        # Kalemler: (açıklama, miktar, KDV hariç birim fiyat, KDV oranı); oranlar örnektir.
         invoices_spec = [
             {
                 "customer": "Anadolu Teknoloji A.Ş.",
@@ -200,8 +201,8 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 "due_date": f"{year}-09-25",
                 "status": "paid",
                 "items": [
-                    ("Kurumsal Web Portalı Geliştirme", 1, 2800000),
-                    ("Yıllık SSL ve Güvenlik Paketi", 1, 400000),
+                    ("Kurumsal Web Portalı Geliştirme", 1, 2800000, 0),
+                    ("Yıllık SSL ve Güvenlik Paketi", 1, 400000, 0),
                 ],
                 "payments": [
                     (3200000, f"{year}-09-22"),
@@ -214,8 +215,8 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 "due_date": f"{year}-10-15",
                 "status": "partially_paid",  # Vadesi geçmiş kısmi ödenmiş fatura
                 "items": [
-                    ("Stok ve Depo Takip Modülü", 1, 3500000),
-                    ("El Terminali Entegrasyonu", 3, 500000),
+                    ("Stok ve Depo Takip Modülü", 1, 3500000, 20),
+                    ("El Terminali Entegrasyonu", 3, 500000, 10),
                 ],
                 "payments": [
                     (2000000, f"{year}-10-10"),
@@ -228,7 +229,7 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 "due_date": f"{year}-10-20",
                 "status": "unpaid",  # Vadesi geçmiş ödenmemiş fatura (Gecikmiş)
                 "items": [
-                    ("UI/UX Tasarım Sistemi Danışmanlığı", 2, 1250000),
+                    ("UI/UX Tasarım Sistemi Danışmanlığı", 2, 1250000, 20),
                 ],
                 "payments": [],
             },
@@ -239,7 +240,7 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 "due_date": f"{year}-11-18",
                 "status": "paid",
                 "items": [
-                    ("Veritabanı Performans Optimizasyonu", 1, 1850000),
+                    ("Veritabanı Performans Optimizasyonu", 1, 1850000, 0),
                 ],
                 "payments": [
                     (1850000, f"{year}-11-08"),
@@ -252,8 +253,8 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 "due_date": f"{year}-12-15",
                 "status": "partially_paid",
                 "items": [
-                    ("E-Fatura ve Ön Muhasebe Kurulumu", 1, 2400000),
-                    ("Personel Eğitim Paketi (Saat)", 6, 150000),
+                    ("E-Fatura ve Ön Muhasebe Kurulumu", 1, 2400000, 20),
+                    ("Personel Eğitim Paketi (Saat)", 6, 150000, 10),
                 ],
                 "payments": [
                     (1500000, f"{year}-11-07"),
@@ -266,8 +267,8 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 "due_date": f"{year}-12-25",
                 "status": "unpaid",
                 "items": [
-                    ("Bulut Sunucu Altyapı Göçü", 1, 2200000),
-                    ("Aylık Teknik Destek Paketi", 3, 450000),
+                    ("Bulut Sunucu Altyapı Göçü", 1, 2200000, 20),
+                    ("Aylık Teknik Destek Paketi", 3, 450000, 10),
                 ],
                 "payments": [],
             },
@@ -290,13 +291,13 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
             store_parties(connection, inv_id)
             inv_count += 1
 
-            for desc, qty, unit_cents in spec["items"]:
+            for desc, qty, unit_cents, vat_rate in spec["items"]:
                 connection.execute(
                     """
-                    INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents, vat_rate)
+                    VALUES (?, ?, ?, ?, ?)
                     """,
-                    (inv_id, desc, qty, unit_cents),
+                    (inv_id, desc, qty, unit_cents, vat_rate),
                 )
 
             for pay_cents, pay_date in spec["payments"]:

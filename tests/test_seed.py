@@ -56,6 +56,16 @@ class SeedDemoTestCase(unittest.TestCase):
         self.assertTrue(all(m["income_cents"] > 0 for m in data["charts"]["monthly_series"]))
         self.assertGreater(data["cards"]["pending_receivables_cents"], 0)
 
+        # Karışık oranlı faturalar vardır ve her faturanın durumu KDV'li toplamıyla tutar (#60)
+        details = [self.client.get(f"/api/invoices/{row['id']}").get_json()
+                   for row in self.client.get("/api/invoices").get_json()]
+        self.assertGreaterEqual(sum(len(invoice["vat_breakdown"]) > 1 for invoice in details), 2)
+        for invoice in details:
+            expected = ("unpaid" if not invoice["paid_cents"]
+                        else "partially_paid" if invoice["remaining_cents"] else "paid")
+            self.assertEqual(invoice["status"], expected, invoice["invoice_number"])
+            self.assertLessEqual(invoice["paid_cents"], invoice["total_cents"])
+
 
 class SeedSafetyTests(unittest.TestCase):
     """Demo scripti mevcut kayıtları habersiz veya yedeksiz silmemeli (#45)."""

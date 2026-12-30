@@ -102,7 +102,7 @@ class ConcurrentWriteTests(DatabaseCase):
         return {
             "customer_id": self.customer_id, "invoice_number": number,
             "issue_date": "2026-11-01", "due_date": "2026-11-30",
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": cents}],
+            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": cents, "vat_rate": 0}],
         }
 
     def make_invoice(self, number="FTR-1"):
@@ -293,8 +293,8 @@ class ConcurrentWriteTests(DatabaseCase):
 
     def test_invoice_is_rejected_when_the_same_number_arrives_first(self):
         res = self.send_during_write(
-            "INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status, vat_rate) "
-            "VALUES (?, ?, 'FTR-1', '2026-11-01', '2026-11-30', 'unpaid', 20)", (self.biz_id, self.customer_id),
+            "INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status) "
+            "VALUES (?, ?, 'FTR-1', '2026-11-01', '2026-11-30', 'unpaid')", (self.biz_id, self.customer_id),
             lambda client: client.post("/api/invoices", json=self.invoice_payload("FTR-1")))
         self.assertEqual(res.status_code, 409)
         self.assertEqual(res.get_json()["error"], "'FTR-1' numaralı fatura zaten mevcut.")

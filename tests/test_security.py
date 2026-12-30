@@ -248,7 +248,7 @@ class CsvFormulaInjectionTests(unittest.TestCase):
             res = self.client.post("/api/invoices", json={
                 "customer_id": customer["id"], "invoice_number": text,
                 "issue_date": "2026-01-05", "due_date": "2026-02-05",
-                "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 5000}]})
+                "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 5000, "vat_rate": 0}]})
             self.assertEqual(res.status_code, 201)
         rows = self.rows("/api/reports/invoices/export")
         expected = {"'" + text for text in self.DANGEROUS} | {"Normal Müşteri"}

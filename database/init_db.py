@@ -106,33 +106,8 @@ def _add_billing_details(connection: sqlite3.Connection) -> None:
         """)
 
 
-def migrate_schema(connection: sqlite3.Connection) -> None:
-    """Bring an older database up to date (idempotent).
-
-    v6: address and tax fields of businesses and customers, and ``invoice_parties``.
-    Existing invoices get no row there; they keep showing the current details.
-
-    v5: index on ``invoice_items.invoice_id``; no record changes.
-
-    v4: ``users.recovery_code_hash`` (NULL until the user creates a code).
-
-    v3: ``users.session_key`` (see ``_add_session_keys``).
-
-    v2: ``invoices.vat_rate``. Earlier versions stored VAT as an invoice line
-    named ``KDV (%20)``; those lines are converted to the new column, but only
-    when the amount matches exactly, so invoice totals never change.
-    """
-    _add_session_keys(connection)
-    _add_recovery_codes(connection)
-    _add_invoice_item_index(connection)
-    _add_billing_details(connection)
-    columns = {row[1] for row in connection.execute("PRAGMA table_info(invoices)")}
-    if not columns or "vat_rate" in columns:
-        return
-    connection.execute(
-        "ALTER TABLE invoices ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 0 "
-        "CHECK (vat_rate IN (0, 1, 10, 20))"
-    )
+def _convert_vat_lines(connection: sqlite3.Connection) -> None:
+    """Turn the ``KDV (%20)`` line of a version 1 invoice into the rate of its other lines."""
     candidates = connection.execute(
         "SELECT DISTINCT invoice_id FROM invoice_items WHERE description LIKE 'KDV (%)'"
     ).fetchall()
@@ -150,8 +125,68 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
         subtotal = sum(it[2] * it[3] for it in items if it[0] != vat_item[0])
         if subtotal <= 0 or (subtotal * rate + 50) // 100 != vat_item[3]:
             continue
-        connection.execute("UPDATE invoices SET vat_rate = ? WHERE id = ?", (rate, invoice_id))
         connection.execute("DELETE FROM invoice_items WHERE id = ?", (vat_item[0],))
+        connection.execute("UPDATE invoice_items SET vat_rate = ? WHERE invoice_id = ?", (rate, invoice_id))
+
+
+def _move_vat_rates_to_items(connection: sqlite3.Connection) -> None:
+    """Give every invoice line its own VAT rate and drop the rate of the invoice."""
+    invoice_columns, item_columns = (
+        {row[1] for row in connection.execute(f"PRAGMA table_info({table})")} for table in ("invoices", "invoice_items"))
+    if not invoice_columns or not item_columns:
+        return
+    if "vat_rate" not in item_columns:
+        connection.execute(
+            "ALTER TABLE invoice_items ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 0 "
+            "CHECK (vat_rate IN (0, 1, 10, 20))"
+        )
+        if "vat_rate" not in invoice_columns:
+            _convert_vat_lines(connection)
+    if "vat_rate" in invoice_columns:
+        # Yeni veritabanını eski sürüm açarsa sütunu 0 ile geri ekler; 0 bu yüzden kalemlerin oranını ezmez.
+        connection.execute(
+            "UPDATE invoice_items SET vat_rate = (SELECT i.vat_rate FROM invoices i WHERE i.id = invoice_items.invoice_id) "
+            "WHERE invoice_id IN (SELECT i.id FROM invoices i WHERE i.vat_rate != 0)"
+        )
+        connection.execute("ALTER TABLE invoices DROP COLUMN vat_rate")
+
+
+def migrate_schema(connection: sqlite3.Connection) -> None:
+    """Bring an older database up to date (idempotent).
+
+    Everything happens in one transaction that the caller commits; after an
+    error or a crash the file is as it was before.
+
+    v7: ``invoice_items.vat_rate`` replaces ``invoices.vat_rate``. Every line
+    gets the rate of its invoice, so invoice totals never change.
+
+    v6: address and tax fields of businesses and customers, and ``invoice_parties``.
+    Existing invoices get no row there; they keep showing the current details.
+
+    v5: index on ``invoice_items.invoice_id``; no record changes.
+
+    v4: ``users.recovery_code_hash`` (NULL until the user creates a code).
+
+    v3: ``users.session_key`` (see ``_add_session_keys``).
+
+    v2: ``invoices.vat_rate``. Version 1 stored VAT as an invoice line named
+    ``KDV (%20)``; those lines are now converted straight to v7, but only when
+    the amount matches exactly, so invoice totals never change.
+    """
+    # Python, ALTER TABLE için kendiliğinden işlem açmaz; açılmazsa her adım ayrı ayrı kalıcı olurdu.
+    owns_transaction = not connection.in_transaction
+    if owns_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    try:
+        _add_session_keys(connection)
+        _add_recovery_codes(connection)
+        _add_invoice_item_index(connection)
+        _add_billing_details(connection)
+        _move_vat_rates_to_items(connection)
+    except BaseException:
+        if owns_transaction:
+            connection.rollback()
+        raise
 
 
 def initialize() -> None:

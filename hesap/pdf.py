@@ -106,6 +106,8 @@ def generate_invoice_pdf(invoice):
     seller, customer = invoice["seller"], invoice["customer"]
     # Sol sütun 50–320, sağdaki fatura no ve tarihler 340–545 arasındadır.
     left_width, right_width = 270, 205
+    # Sayı sütunlarının sağ kenarları; aralıklar en büyük miktar ve tutara göredir. Açıklama 60–280 arasındadır.
+    quantity_x, unit_x, vat_x = 322, 408, 437
 
     def footer():
         c.setFont(PDF_FONT, 8)
@@ -142,8 +144,9 @@ def generate_invoice_pdf(invoice):
         c.setFillColor(colors.HexColor("#1b3b2b"))
         c.setFont(PDF_FONT_BOLD, 8)
         c.drawString(60, y, "AÇIKLAMA")
-        c.drawRightString(355, y, "MİKTAR")
-        c.drawRightString(440, y, "BİRİM FİYAT")
+        c.drawRightString(quantity_x, y, "MİKTAR")
+        c.drawRightString(unit_x, y, "BİRİM FİYAT")
+        c.drawRightString(vat_x, y, "KDV")
         c.drawRightString(width - 60, y, "TUTAR")
         c.setFont(PDF_FONT, 8)
         c.setFillColor(colors.black)
@@ -206,7 +209,7 @@ def generate_invoice_pdf(invoice):
         y = min(top - 95, y)
 
     # Table: long descriptions wrap, the header repeats on every page
-    items = [(it, wrap_text(it["description"], PDF_FONT, 8, 255)) for it in invoice["items"]]
+    items = [(it, wrap_text(it["description"], PDF_FONT, 8, 220)) for it in invoice["items"]]
     if items and y - 27 - 11 * len(items[0][1]) < 55:  # başlık, ilk satırından ayrı sayfada kalmasın
         y = new_page()
     y = table_header(y)
@@ -216,16 +219,18 @@ def generate_invoice_pdf(invoice):
             y = table_header(new_page())
         for index, line in enumerate(lines):
             c.drawString(60, y - 11 * index, line)
-        c.drawRightString(355, y, str(it["quantity"]))
-        c.drawRightString(440, y, fmt_tl(it["unit_amount_cents"]))
+        c.drawRightString(quantity_x, y, str(it["quantity"]))
+        c.drawRightString(unit_x, y, fmt_tl(it["unit_amount_cents"]))
+        c.drawRightString(vat_x, y, f"%{it['vat_rate']}")
         c.drawRightString(width - 60, y, fmt_tl(it["quantity"] * it["unit_amount_cents"]))
         y -= row_height
 
     # Totals Section: kept together, moved to a new page when it does not fit
     totals = []
-    if invoice.get("vat_rate"):
+    vat_groups = [group for group in invoice["vat_breakdown"] if group["vat_rate"]]
+    if vat_groups:
         totals.append(("ARA TOPLAM:", invoice["subtotal_cents"]))
-        totals.append((f"KDV (%{invoice['vat_rate']}):", invoice["vat_cents"]))
+        totals += [(f"KDV (%{group['vat_rate']}):", group["vat_cents"]) for group in vat_groups]
     totals.append(("GENEL TOPLAM:", invoice["total_cents"]))
     totals.append(("TAHSİL EDİLEN:", invoice["paid_cents"]))
     totals.append(("KALAN BAKİYE:", invoice["remaining_cents"]))
