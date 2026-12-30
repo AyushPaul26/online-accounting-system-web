@@ -6,6 +6,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 
 - Kullanıcı adı ve şifreyle kayıt olma, giriş yapma ve oturumu kapatma.
 - Mevcut şifreyi doğrulayarak şifre değiştirme; kullanıcının diğer cihazlardaki oturumları kapanır.
+- Şifre unutulduğunda tek kullanımlık kurtarma koduyla yeni şifre belirleme.
 - Her kullanıcı için ayrı işletme (`business_id`) ve izole muhasebe verileri.
 - Şifrelerin PBKDF2-SHA256 ile hash'lenerek saklanması.
 - Gelir ve gider ekleme, düzenleme ve silme; kategorize edilmiş ilişkisel SQLite kaydı.
@@ -65,7 +66,7 @@ Sunucu, proje klasöründeki `.env` dosyasını (varsa) açılışta otomatik ok
 
 `HESAP_SECRET_KEY` tanımlı değilse (yalnızca geliştirme) sunucu rastgele bir anahtar üretir ve `database/.secret_key` dosyasına kaydeder; böylece sunucu yeniden başladığında oturumlar düşmez. Kodda sabit bir varsayılan anahtar yoktur. Rastgele anahtar üretmek için: `python -c "import secrets; print(secrets.token_hex(32))"`
 
-Bir adresten aynı kullanıcı adına 1 dakikada 10, bütün kullanıcı adlarına toplam 50 hatalı giriş yapılırsa yeni denemeler `429` alır; başarılı girişler sayılmaz. Kayıt isteklerinde sınır adres başına dakikada 10'dur. Şifre değiştirirken mevcut şifre, adresten bağımsız olarak hesap başına dakikada 10 kez hatalı girilebilir. Uygulama bir proxy arkasındaysa `HESAP_PROXY_COUNT` değerini ayarlayın; yoksa bütün ziyaretçiler aynı adresten geliyor görünür. Sayaçlar bellekte tutulur: sunucu yeniden başlayınca sıfırlanır ve birden çok sunucu işlemi arasında paylaşılmaz.
+Bir adresten aynı kullanıcı adına 1 dakikada 10, bütün kullanıcı adlarına toplam 50 hatalı giriş yapılırsa yeni denemeler `429` alır; başarılı girişler sayılmaz. Kayıt isteklerinde sınır adres başına dakikada 10'dur. Şifre değiştirirken mevcut şifre, adresten bağımsız olarak hesap başına dakikada 10 kez hatalı girilebilir; kurtarma kodu oluşturma da aynı sayacı kullanır. Kurtarma koduyla şifre yenilemede giriştekiyle aynı sınırlar (10 ve 50) ayrıca sayılır. Uygulama bir proxy arkasındaysa `HESAP_PROXY_COUNT` değerini ayarlayın; yoksa bütün ziyaretçiler aynı adresten geliyor görünür. Sayaçlar bellekte tutulur: sunucu yeniden başlayınca sıfırlanır ve birden çok sunucu işlemi arasında paylaşılmaz.
 
 Yanıtlarda `Content-Security-Policy` başlığı gönderilir: tarayıcı yalnızca uygulamanın kendi script ve stil dosyalarını çalıştırır. Bu yüzden HTML'e satır içi `<script>`, `<style>`, `style="..."` veya `onclick="..."` eklemeyin; çalışmazlar. `HESAP_HTTPS=1` iken `Strict-Transport-Security` başlığı da (1 yıl) gönderilir.
 
@@ -91,6 +92,15 @@ Kurulum hazır hesap açmaz. Yalnızca demo veri scripti (`database/seed_demo.py
 Bu şifre herkesçe bilinir; bu yüzden `HESAP_HTTPS=1` iken bu hesapla giriş engellenir. Eski sürümün `init_db.py` ile açtığı `user` hesabı silinmez, ama aynı kural ona da uygulanır. Bu hesabı üretimde kullanacaksanız şifresini `HESAP_HTTPS=1` ayarını açmadan önce değiştirin; ayar açıldıktan sonra `user` şifresiyle giriş yapılamadığı için şifre uygulamadan değiştirilemez.
 
 Giriş ekranındaki **Hesap oluştur** seçeneğiyle yeni hesap açılabilir. Kullanıcı adı 3–40 karakter uzunluğunda olmalı ve İngilizce harf, sayı ya da alt çizgi içermelidir. Yeni hesap şifresi 8–128 karakter olmalıdır.
+
+### Kurtarma kodu
+
+Kayıt sırasında `XXXX-XXXX-XXXX-XXXX` biçiminde bir kurtarma kodu verilir. Şifrenizi unutursanız kullanıcı adınız ve bu kodla yeni şifre belirlersiniz. Kod tek kullanımlıktır: kullanınca eski oturumlar kapanır ve yeni bir kod verilir.
+
+- Kodu güvenli bir yerde saklayın. Veritabanında yalnızca özeti tutulur; kod yeniden gösterilemez.
+- Bu özellikten önce açılmış hesapların ve demo hesabının kodu yoktur. Oturum açıkken mevcut şifrenizle kod oluşturabilir veya kaybettiğiniz kodu yenileyebilirsiniz.
+- Şifrenizi unuttuysanız ve kodunuz kaybolduysa ya da hiç kod almadıysanız hesap bu yolla kurtarılamaz.
+- Şifre değiştirmek kodu geçersiz kılmaz. Şifrenizi başkası öğrendiyse (ör. demo hesabını kendi hesabınız yapıyorsanız) şifreden sonra kodu da yenileyin.
 
 ## Proje yapısı
 
@@ -130,7 +140,9 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `POST` | `/api/auth/login` | Kullanıcı oturumu açar |
 | `POST` | `/api/auth/logout` | Kullanıcı oturumunu kapatır |
 | `POST` | `/api/auth/password` | Şifreyi değiştirir ve kullanıcının diğer oturumlarını kapatır |
-| `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı ve işletme adını döner |
+| `POST` | `/api/auth/recovery-code` | Mevcut şifreyle yeni kurtarma kodu oluşturur |
+| `POST` | `/api/auth/recover` | Kurtarma koduyla yeni şifre belirler ve oturum açar |
+| `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı, işletme adını ve kurtarma kodu olup olmadığını döner |
 | `GET` | `/api/transactions` | Oturum açmış işletmenin işlemlerini listeler |
 | `POST` | `/api/transactions` | Gelir veya gider kaydı ekler |
 | `PUT` | `/api/transactions/<id>` | İşlem kaydını günceller |

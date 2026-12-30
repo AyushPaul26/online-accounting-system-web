@@ -47,8 +47,17 @@ def _add_session_keys(connection: sqlite3.Connection) -> None:
     connection.execute("UPDATE users SET session_key = lower(hex(randomblob(16))) WHERE session_key = ''")
 
 
+def _add_recovery_codes(connection: sqlite3.Connection) -> None:
+    """Add the empty recovery code column; existing users create a code themselves."""
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+    if columns and "recovery_code_hash" not in columns:
+        connection.execute("ALTER TABLE users ADD COLUMN recovery_code_hash TEXT")
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
+
+    v4: ``users.recovery_code_hash`` (NULL until the user creates a code).
 
     v3: ``users.session_key`` (see ``_add_session_keys``).
 
@@ -57,6 +66,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
     when the amount matches exactly, so invoice totals never change.
     """
     _add_session_keys(connection)
+    _add_recovery_codes(connection)
     columns = {row[1] for row in connection.execute("PRAGMA table_info(invoices)")}
     if not columns or "vat_rate" in columns:
         return

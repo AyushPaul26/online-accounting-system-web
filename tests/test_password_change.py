@@ -124,7 +124,7 @@ class PasswordChangeTests(unittest.TestCase):
                 self.assert_error(self.client.post(URL, json=body), 400)
         self.assert_error(self.client.post(URL, data="{bozuk", content_type="application/json"), 400)
         self.assertEqual(self.user(), before)
-        self.assertEqual(server._AUTH_ATTEMPTS.keys() & {("change_password", before[0])}, set(),
+        self.assertEqual(server._AUTH_ATTEMPTS.keys() & {("current_password", before[0])}, set(),
                          "geçersiz gövde deneme sayılmamalı")
 
     def test_only_json_bodies_are_accepted(self):
@@ -180,7 +180,7 @@ class PasswordChangeTests(unittest.TestCase):
 
     def test_only_wrong_passwords_are_counted(self):
         limit = server.AUTH_RATE_LIMIT_MAX_ATTEMPTS
-        key = ("change_password", self.user()[0])
+        key = ("current_password", self.user()[0])
         with self.fast_check():
             for _ in range(limit + 2):
                 self.assertEqual(self.change(new="kisa").status_code, 400)
