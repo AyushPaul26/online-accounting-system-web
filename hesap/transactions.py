@@ -115,6 +115,16 @@ def category_id(connection, business_id, kind, category):
     return row["id"]
 
 
+def insert_transaction(connection, business_id, values):
+    """Store what ``validate`` returned; return the new id. Raises ValueError for an unknown category."""
+    kind, cents, tx_date, category, description = values
+    return connection.execute("""
+        INSERT INTO transactions
+            (business_id, category_id, type, amount_cents, transaction_date, description)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (business_id, category_id(connection, business_id, kind, category), kind, cents, tx_date, description)).lastrowid
+
+
 def locked_message(connection, transaction_id, business_id):
     """Why the record cannot be changed here: an invoice payment or refund made it. None when it can."""
     row = connection.execute("""
@@ -142,21 +152,15 @@ def list_transactions():
 @login_required
 def create_transaction():
     try:
-        kind, cents, tx_date, category, description = validate(request.get_json(silent=True))
+        values = validate(request.get_json(silent=True))
         with db() as connection:
             lock_for_write(connection)  # kategori, kayıt yazılana kadar silinemesin
-            business_id = session["business_id"]
-            cat_id = category_id(connection, business_id, kind, category)
-            cursor = connection.execute("""
-                INSERT INTO transactions
-                    (business_id, category_id, type, amount_cents, transaction_date, description)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (business_id, cat_id, kind, cents, tx_date, description))
+            record_id = insert_transaction(connection, session["business_id"], values)
             row = connection.execute("""
                 SELECT t.id, t.type, t.amount_cents, t.transaction_date,
                        t.description, c.name AS category
                 FROM transactions t JOIN categories c ON c.id=t.category_id WHERE t.id=?
-            """, (cursor.lastrowid,)).fetchone()
+            """, (record_id,)).fetchone()
         return jsonify(as_record(row)), 201
     except ValueError as error:
         return jsonify(error=str(error)), 400
@@ -222,14 +226,7 @@ def import_local_records():
             if exists:
                 return jsonify(error="Veritabanında kayıt bulunduğu için içe aktarma yapılmadı."), 409
             for item in payload:
-                kind, cents, tx_date, category, description = validate(item)
-                business_id = session["business_id"]
-                cat_id = category_id(connection, business_id, kind, category)
-                connection.execute("""
-                    INSERT INTO transactions
-                        (business_id, category_id, type, amount_cents, transaction_date, description)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (business_id, cat_id, kind, cents, tx_date, description))
+                insert_transaction(connection, session["business_id"], validate(item))
     except ValueError as error:
         return jsonify(error=str(error)), 400
     return jsonify(imported=len(payload)), 201

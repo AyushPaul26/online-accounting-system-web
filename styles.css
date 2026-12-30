@@ -2796,3 +2796,52 @@ form [aria-invalid="true"],
     grid-template-columns: 1fr;
   }
 }
+
+/* CSV'den aktarma */
+.import-dialog {
+  width: 900px;
+}
+.import-file {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.import-file label {
+  flex: 1 1 260px;
+  margin-top: 0;
+}
+.import-summary {
+  margin: 18px 0 10px;
+  font-size: 13px;
+}
+.import-table-wrap {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.import-table th,
+.import-table td {
+  padding: 9px 12px;
+  text-align: left;
+}
+.import-table input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.import-row-error {
+  color: #ad3832;
+}
+:root[data-theme="dark"] .import-row-error {
+  color: #f19c94;
+}
+.import-row-duplicate {
+  font-weight: 600;
+}
+.import-table th:first-child,
+.import-table td:first-child {
+  width: 42px;
+  min-width: 0;
+}

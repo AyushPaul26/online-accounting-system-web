@@ -10,6 +10,8 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Her kullanıcı için ayrı işletme (`business_id`) ve izole muhasebe verileri.
 - Şifrelerin PBKDF2-SHA256 ile hash'lenerek saklanması.
 - Gelir ve gider ekleme, düzenleme ve silme; kategorize edilmiş ilişkisel SQLite kaydı.
+- CSV dosyasından önizlemeli işlem ve müşteri aktarma; olası tekrarlar işaretlenir ve seçilmeden aktarılmaz.
+- Tek komutla veritabanı yedeği alma ve geri yükleme (`database/backup.py`).
 - Gelir ve gider kategorilerini ekleme, yeniden adlandırma ve silme; silinen kategorinin kayıtları seçilen kategoriye taşınır.
 - Müşteri (`customers`) ekleme, arama, düzenleme ve silme.
 - İşletmenin ve müşterilerin adres, vergi dairesi ve vergi/T.C. kimlik numarası; her fatura ve PDF'i, kesildiği günkü bilgileri saklar.
@@ -54,9 +56,28 @@ Sunum veya geliştirme ortamında demo hesabını ve 12 aylık örnek verileri y
 python database/seed_demo.py
 ```
 
-> **Uyarı:** Demo işletmesinde kayıt varsa komut hiçbir şeyi değiştirmeden durur. `python database/seed_demo.py --reset` ise demo işletmesinin **bütün müşteri, fatura, tahsilat ve işlemlerini siler** ve örnek veriyi yeniden yükler. Silmeden önce veritabanının tam kopyası `database/backups/` klasörüne alınır (bu klasör Git'e eklenmez). Geri dönmek için sunucuyu durdurup yedeği `database/hesap.db` üzerine kopyalayın. Diğer hesapların kayıtlarına dokunulmaz.
+> **Uyarı:** Demo işletmesinde kayıt varsa komut hiçbir şeyi değiştirmeden durur. `python database/seed_demo.py --reset` ise demo işletmesinin **bütün müşteri, fatura, tahsilat ve işlemlerini siler** ve örnek veriyi yeniden yükler. Silmeden önce veritabanının tam kopyası `database/backups/` klasörüne alınır (bu klasör Git'e eklenmez). Geri dönmek için [yedeği yükleyin](#yedekleme-ve-geri-yükleme). Diğer hesapların kayıtlarına dokunulmaz.
 
 Tarayıcıda [http://127.0.0.1:5500](http://127.0.0.1:5500) adresini açın. Uygulamayı `python -m http.server` veya Live Server ile başlatmayın; arayüzün kayıt API'si Flask sunucusu üzerinden çalışır.
+
+## Yedekleme ve geri yükleme
+
+Bütün veriler tek bir dosyadadır: `database/hesap.db`. Yedek almak için sunucuyu durdurmanız gerekmez:
+
+```powershell
+python database/backup.py al                      # database/backups/ klasörüne tarihli bir kopya
+python database/backup.py al D:/yedekler/hesap.db # veya seçtiğiniz yeni bir dosyaya
+```
+
+Dosyayı elle kopyalamak yerine bu komutu kullanın; komut SQLite'ın yedekleme API'siyle, o sırada yapılan yarım bir yazmayı içermeyen tutarlı bir kopya alır. Yedekte bütün işletmelerin kayıtları ve şifre özetleri bulunur: güvenli bir yerde, tercihen başka bir diskte saklayın.
+
+Geri yüklemek için:
+
+1. Sunucuyu durdurun (`Ctrl+C`).
+2. `python database/backup.py yukle <yedek dosyası>` komutunu çalıştırın.
+3. Sunucuyu yeniden başlatın ve kayıtlarınızı kontrol edin.
+
+Veritabanı yedekteki hâline döner; yedekten sonra eklenen kayıtlar kaybolur. Bu yüzden komut önce geçerli veritabanının kopyasını `database/backups/` klasörüne alır ve yolunu yazar. Eski sürümden alınmış yedekler yüklenirken güncellenir. Dosya bozuksa veya bir Hesap yedeği değilse hiçbir şey değişmez.
 
 ## Yapılandırma ve güvenlik
 
@@ -148,9 +169,10 @@ Kayıt sırasında `XXXX-XXXX-XXXX-XXXX` biçiminde bir kurtarma kodu verilir. �
 ```text
 online-accounting-system-web/
 ├── database/
+│   ├── backup.py            # Yedek alma ve geri yükleme komutları
 │   ├── init_db.py           # SQLite tablolarını kurar ve günceller (hesap oluşturmaz)
 │   ├── seed_demo.py         # Sunum ve test için 12 aylık örnek veri yükleyici
-│   └── schema.sql           # İlişkisel tablo tanımları (9 tablo)
+│   └── schema.sql           # İlişkisel tablo tanımları (11 tablo)
 ├── docs/
 │   ├── api.md               # Detaylı REST API referansı ve ER diyagramı
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
@@ -167,6 +189,7 @@ online-accounting-system-web/
 │   ├── dates.py             # Türkiye tarihi ve ay adları
 │   ├── db.py                # Veritabanı bağlantısı ve Türkçe arama
 │   ├── errors.py            # JSON hata yanıtları
+│   ├── imports.py           # CSV'den işlem ve müşteri aktarma uçları
 │   ├── invoices.py          # Fatura ve tahsilat uçları, KDV ve toplam hesabı
 │   ├── pages.py             # HTML sayfaları ve statik dosyalar (her dosyanın kendi yolu vardır)
 │   ├── pagination.py        # Listelerin ortak sayfalaması (`limit`, `page`)
@@ -216,6 +239,8 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `PUT` | `/api/transactions/<id>` | İşlem kaydını günceller |
 | `DELETE` | `/api/transactions/<id>` | İşlem kaydını siler |
 | `POST` | `/api/transactions/import` | Tarayıcıdaki eski (`localStorage`) kayıtları, işletmenin hiç işlemi yoksa tek seferde içe aktarır |
+| `POST` | `/api/imports/transactions/preview`, `/api/imports/customers/preview` | CSV dosyasını denetler ve önizleme döner; kayıt eklemez |
+| `POST` | `/api/imports/transactions`, `/api/imports/customers` | Seçilen kayıtları ekler (ya hep ya hiç) |
 | `GET` | `/api/categories` | Gelir ve gider kategorilerini kayıt sayılarıyla listeler (`?type=`) |
 | `POST` | `/api/categories` | Yeni kategori ekler |
 | `PUT` | `/api/categories/<id>` | Kategorinin adını değiştirir |

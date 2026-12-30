@@ -317,6 +317,34 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
   - `400 Bad Request`: Gövde bir dizi değilse ya da herhangi bir kayıt geçersizse. İşlem bütündür: tek bir kayıt bile geçersizse hiçbir kayıt eklenmez.
   - `409 Conflict`: İşletmenin veritabanında zaten işlem varsa; mevcut verinin üzerine yazılmaz. Aynı anda gelen içe aktarma isteklerinden yalnızca biri kabul edilir.
 
+### `POST /api/imports/transactions/preview` ve `POST /api/imports/customers/preview`
+CSV metnini okur, her satırı denetler ve sonucu döner; hiçbir kayıt eklemez.
+- **İstek Gövdesi:** `{ "csv": "Tarih;İşlem Türü;Kategori;Açıklama;Tutar (TL)\n31.01.2026;Gelir;Hizmet geliri;Satış;1.234,50" }`
+- **Dosya:** İlk dolu satır başlıktır; sütun sırası serbesttir, tanınmayan sütunlar yok sayılır. Ayırıcı `;`, `,` veya sekme olabilir. En fazla 5.000 kayıt.
+  - İşlem: `Tarih` (`2026-01-31` veya `31.01.2026`), `İşlem Türü` (`Gelir` / `Gider`), `Kategori` (işletmede tanımlı olmalı), `Açıklama`, `Tutar (TL)` (`1.234,50` veya `1234.50`). `GET /api/reports/transactions/export` dosyası doğrudan kullanılabilir.
+  - Müşteri: `Ad Soyad / Ünvan` (zorunlu), `E-posta`, `Telefon`, `Adres`, `Vergi Dairesi`, `Vergi No`.
+- **Başarılı Yanıt (`200 OK`):** `record`, kaydetme ucuna gönderilecek nesnedir; hatalı satırda `null` olur ve `error` nedenini yazar.
+  ```json
+  {
+    "rows": [
+      {
+        "line": 2,
+        "record": { "type": "income", "date": "2026-01-31", "category": "Hizmet geliri", "description": "Satış", "cents": 123450 },
+        "error": null,
+        "duplicate": false
+      }
+    ]
+  }
+  ```
+- `duplicate`, kaydın olası tekrar olduğunu gösterir: işlemde aynı tarih, tür, tutar ve açıklama; müşteride aynı ad, e-posta veya vergi numarası, kayıtlarda ya da dosyanın önceki satırlarında vardır.
+- **Hata (`400 Bad Request`):** Dosya boş, çok büyük veya bozuksa ya da zorunlu bir sütun yoksa.
+
+### `POST /api/imports/transactions` ve `POST /api/imports/customers`
+Seçilen kayıtları tek işlemde ekler. Olası tekrarlar burada engellenmez; seçim kullanıcınındır.
+- **İstek Gövdesi:** `{ "records": [ ... ] }`; öğeler `POST /api/transactions` veya `POST /api/customers` gövdesiyle aynı şemadadır (1–5.000 kayıt).
+- **Başarılı Yanıt (`201 Created`):** `{ "imported": 2 }`
+- **Hata (`400 Bad Request`):** Tek bir kayıt bile geçersizse hiçbiri eklenmez; ileti kaydın sırasını içerir (`2. kayıt: ...`).
+
 ---
 
 ## 6. Kategoriler (`Categories`)

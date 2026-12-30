@@ -728,6 +728,11 @@ async function downloadDashboardPdf(){
  finally{button.disabled=false;button.textContent=label;}
 }
 
+function saveBlob(blob,name){
+ const url=URL.createObjectURL(blob),link=document.createElement("a");
+ link.href=url;link.download=name;document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
 async function downloadReport(path,fallbackName,button,busyLabel,doneMessage){
  const label=button?button.textContent:"";
  if(button){button.disabled=true;button.textContent=busyLabel;}
@@ -736,10 +741,7 @@ async function downloadReport(path,fallbackName,button,busyLabel,doneMessage){
   if(response.status===401){location.href="/giris";return;}
   if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error||"Dosya oluşturulamadı.");}
   const match=/filename="?([^";]+)"?/i.exec(response.headers.get("Content-Disposition")||"");
-  const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement("a");
-  link.href=url;link.download=match?match[1]:fallbackName;
-  document.body.append(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1500);
+  saveBlob(await response.blob(),match?match[1]:fallbackName);
   notify(doneMessage);
  }catch(error){notify(error.message);}
  finally{if(button){button.disabled=false;button.textContent=label;}}
@@ -750,6 +752,64 @@ function downloadListCsv(list,path,fallbackName,button,doneMessage){
 }
 $("transactions-csv-button").addEventListener("click",event=>downloadListCsv(lists.transactions,"/api/reports/transactions/export","hesap_islemler.csv",event.currentTarget,"İşlemler CSV olarak indirildi."));
 $("invoices-csv-button").addEventListener("click",event=>downloadListCsv(lists.invoices,"/api/reports/invoices/export","hesap_faturalar.csv",event.currentTarget,"Faturalar CSV olarak indirildi."));
+
+// CSV'den aktarma: dosyayı sunucu denetler, burada yalnızca önizlenir; seçilen satırlar tek istekte kaydedilir.
+const importKinds={
+ transactions:{title:"CSV'den işlem aktar",noun:"işlem",hint:"Sütunlar: Tarih, İşlem Türü (Gelir veya Gider), Kategori, Açıklama, Tutar (TL). Bu sayfadan indirilen CSV dosyası da kullanılabilir. Kategoriler önceden tanımlı olmalıdır.",
+  sample:"Tarih;İşlem Türü;Kategori;Açıklama;Tutar (TL)\r\n31.01.2026;Gelir;Hizmet geliri;Örnek satış;1.234,56\r\n",sampleName:"ornek_islemler.csv",
+  columns:[["TARİH",record=>formatDate(record.date)],["TÜR",record=>record.type==="income"?"Gelir":"Gider"],["KATEGORİ",record=>record.category],["AÇIKLAMA",record=>record.description],["TUTAR",record=>currency(record.cents)]]},
+ customers:{title:"CSV'den müşteri aktar",noun:"müşteri",hint:"Zorunlu sütun: Ad Soyad / Ünvan. İsteğe bağlı: E-posta, Telefon, Adres, Vergi Dairesi, Vergi No.",
+  sample:"Ad Soyad / Ünvan;E-posta;Telefon;Adres;Vergi Dairesi;Vergi No\r\nÖrnek Ltd.;bilgi@example.com;0212 000 00 00;Örnek Sokak No: 1;Kadıköy;1234567890\r\n",sampleName:"ornek_musteriler.csv",
+  columns:[["AD SOYAD / ÜNVAN",record=>record.name],["E-POSTA",record=>record.email||"—"],["TELEFON",record=>record.phone||"—"],["ADRES",record=>record.address||"—"],["VERGİ NO",record=>[record.tax_office,record.tax_number].filter(Boolean).join(" · ")||"—"]]},
+};
+let importKind=null, importRows=[], importRequest=0;
+async function readTextFile(file){ // Türkçe Excel "CSV" olarak UTF-8 yerine Windows-1254, "Unicode metin" olarak UTF-16 kaydeder
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ if(bytes[0]===0xFF&&bytes[1]===0xFE)return new TextDecoder("utf-16le").decode(bytes);
+ try{return new TextDecoder("utf-8",{fatal:true}).decode(bytes);}catch{return new TextDecoder("windows-1254").decode(bytes);}
+}
+function clearImportPreview(){importRequest++;importRows=[];$("import-preview").hidden=true;$("import-rows").replaceChildren();$("import-error").textContent="";updateImportSelection();}
+function openImport(kind){
+ importKind=importKinds[kind];importKind.path=`/api/imports/${kind}`;$("import-form").reset();clearImportPreview();
+ $("import-title").textContent=importKind.title;$("import-hint").textContent=importKind.hint;$("import-dialog").showModal();
+}
+function updateImportSelection(){
+ const usable=importRows.filter(row=>row.record),selected=usable.filter(row=>row.selected).length,button=$("import-save"),all=$("import-all");
+ button.disabled=!selected;button.textContent=selected?`${selected} kaydı aktar`:"Seçilenleri aktar";
+ all.checked=selected>0&&selected===usable.length;all.indeterminate=selected>0&&selected<usable.length;all.disabled=!usable.length;
+}
+function showImportPreview(rows){
+ // Hatalı satırlar en üstte, sonra olası tekrarlar: uzun dosyada gözden kaçmasın.
+ const rank=row=>row.error?0:row.duplicate?1:2, duplicates=rows.filter(row=>row.duplicate).length, errors=rows.filter(row=>row.error).length;
+ importRows=rows.map(row=>({...row,selected:!row.error&&!row.duplicate})).sort((a,b)=>rank(a)-rank(b)||a.line-b.line);
+ $("import-summary").textContent=[`${rows.length} satır okundu.`,errors?`${errors} satır hatalı, aktarılamaz.`:"",duplicates?`${duplicates} satır olası tekrar; aktarmak isterseniz seçin.`:""].filter(Boolean).join(" ");
+ $("import-head").replaceChildren($("import-all").closest("th"),...["SATIR",...importKind.columns.map(([name])=>name),"DURUM"].map(name=>{const th=document.createElement("th");th.textContent=name;return th;}));
+ $("import-rows").replaceChildren(...importRows.map(row=>{
+  const line=document.createElement("tr"),select=cell("");
+  if(row.error){const message=cell(row.error,"import-row-error");message.colSpan=importKind.columns.length+1;line.append(select,cell(row.line),message);return line;}
+  const box=document.createElement("input");box.type="checkbox";box.setAttribute("aria-label",`${row.line}. satırı aktar`);box.checked=row.selected;box.addEventListener("change",()=>{row.selected=box.checked;updateImportSelection();});row.box=box;
+  select.append(box);line.append(select,cell(row.line),...importKind.columns.map(([,value])=>cell(value(row.record))),cell(row.duplicate?"Olası tekrar":"Hazır",row.duplicate?"import-row-duplicate":""));return line;
+ }));
+ $("import-preview").hidden=false;updateImportSelection();
+}
+for(const kind of ["transactions","customers"])$(`${kind}-import-button`).addEventListener("click",()=>openImport(kind));
+for(const id of ["import-close","import-cancel"])$(id).addEventListener("click",()=>$("import-dialog").close());
+$("import-all").addEventListener("change",event=>{for(const row of importRows)if(row.record)row.selected=row.box.checked=event.target.checked;updateImportSelection();});
+$("import-sample").addEventListener("click",()=>saveBlob(new Blob(["\ufeff",importKind.sample],{type:"text/csv"}),importKind.sampleName));
+$("import-file").addEventListener("change",async event=>{
+ const file=event.target.files[0];clearImportPreview();if(!file)return;
+ if(file.size>5_000_000){$("import-error").textContent="Dosya çok büyük; daha küçük dosyalara bölün.";return;}
+ const request=importRequest;
+ try{const csv=await readTextFile(file),result=await api(`${importKind.path}/preview`,{method:"POST",body:JSON.stringify({csv})});if(request===importRequest)showImportPreview(result.rows);}
+ catch(error){if(request===importRequest)$("import-error").textContent=error.message;}
+});
+$("import-form").addEventListener("submit",async event=>{
+ event.preventDefault();const records=importRows.filter(row=>row.record&&row.selected).map(row=>row.record),button=$("import-save");if(!records.length)return;
+ button.disabled=true;button.textContent="Aktarılıyor…";$("import-error").textContent="";$("import-file").disabled=true;
+ try{const result=await api(importKind.path,{method:"POST",body:JSON.stringify({records})});$("import-dialog").close();notify(`${result.imported} ${importKind.noun} aktarıldı.`);refreshView();if(importKind===importKinds.customers)loadCustomerOptions();}
+ catch(error){$("import-error").textContent=`Hiçbir kayıt aktarılmadı. ${error.message}`;}
+ finally{$("import-file").disabled=false;updateImportSelection();}
+});
 
 async function cancelInvoice(invoice){
  const refundCents=invoice.paid_cents-invoice.refunded_cents, refundNote=refundCents?`\n\nTahsil edilen ${currency(refundCents)} müşteriye bugün iade edilmiş sayılır ve gider olarak kaydedilir. Tahsilat geçmişi silinmez.`:"";

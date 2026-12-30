@@ -1,7 +1,6 @@
 """Populate the SQLite database with rich demo/presentation data for Hesap."""
 
 import argparse
-from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import secrets
@@ -13,6 +12,7 @@ ROOT_DIR = HERE.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from database.backup import BackupError, backup_database
 from database.init_db import (
     DB_PATH, DEMO_PASSWORD, DEMO_USERNAME, SCHEMA_PATH,
     check_password, count_used_numbers, hash_password, migrate_schema, starter_categories,
@@ -70,16 +70,6 @@ def has_records(connection: sqlite3.Connection, business_id: int) -> bool:
         connection.execute(f"SELECT 1 FROM {table} WHERE business_id = ? LIMIT 1", (business_id,)).fetchone()
         for table in RECORD_TABLES
     )
-
-
-def backup_database(db_path: Path) -> Path:
-    """Copy the whole database into ``backups/`` next to it and return the new file."""
-    folder = Path(db_path).parent / "backups"
-    folder.mkdir(exist_ok=True)
-    target_path = folder / f"{Path(db_path).stem}-{datetime.now(TURKEY_TIME):%Y%m%d-%H%M%S-%f}.db"
-    with closing(sqlite3.connect(db_path)) as source, closing(sqlite3.connect(target_path)) as target:
-        source.backup(target)
-    return target_path
 
 
 def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
@@ -345,7 +335,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         stats = seed_demo_data(DB_PATH, reset=args.reset)
-    except (SeedError, OSError, sqlite3.Error) as error:
+    except (SeedError, BackupError, OSError, sqlite3.Error) as error:
         print(f"Demo verileri yüklenmedi: {error}", file=sys.stderr)
         return 1
     if stats["backup"]:

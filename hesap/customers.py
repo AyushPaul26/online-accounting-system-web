@@ -105,6 +105,14 @@ def get_customer(customer_id):
     return jsonify(as_customer(row))
 
 
+def insert_customer(connection, business_id, details):
+    """Store what ``validate_customer`` returned; return the new id."""
+    return connection.execute("""
+        INSERT INTO customers (business_id, name, email, phone, address, tax_office, tax_number)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (business_id, *details)).lastrowid
+
+
 @bp.post("/api/customers")
 @login_required
 def create_customer():
@@ -112,14 +120,11 @@ def create_customer():
         details = validate_customer(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
-            cursor = connection.execute("""
-                INSERT INTO customers (business_id, name, email, phone, address, tax_office, tax_number)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (business_id, *details))
+            customer_id = insert_customer(connection, business_id, details)
             row = connection.execute(f"""
                 SELECT {CUSTOMER_COLUMNS}
                 FROM customers WHERE id=?
-            """, (cursor.lastrowid,)).fetchone()
+            """, (customer_id,)).fetchone()
         return jsonify(as_customer(row)), 201
     except ValueError as error:
         return jsonify(error=str(error)), 400
