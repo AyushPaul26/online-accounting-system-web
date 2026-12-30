@@ -100,7 +100,7 @@ online-accounting-system-web/
 ├── login.html               # Giriş ve kayıt ekranı
 ├── server.py                # Flask uygulaması ve tüm REST API uçları
 ├── styles.css               # Açık/koyu tema ve duyarlı stiller
-└── requirements.txt         # Python bağımlılıkları (Flask, ReportLab)
+└── requirements.txt         # Python bağımlılıkları (Flask, ReportLab, tzdata)
 ```
 
 Yerel veritabanı `database/hesap.db` dosyasında oluşturulur; bu dosya Git'e eklenmez.

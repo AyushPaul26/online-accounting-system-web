@@ -3,7 +3,7 @@
 from collections import defaultdict
 from contextlib import contextmanager
 import csv
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 import hashlib
 import io
@@ -13,6 +13,7 @@ import re
 import secrets
 import sqlite3
 import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
 from werkzeug.exceptions import HTTPException
@@ -85,6 +86,22 @@ def load_secret_key(environ=None, key_file=None):
     except OSError:
         pass
     return generated
+
+
+def load_app_timezone():
+    try:
+        return ZoneInfo("Europe/Istanbul")
+    except ZoneInfoNotFoundError:
+        # Windows'ta tzdata paketi kurulu değilse; Türkiye 2016'dan beri sabit UTC+3 kullanıyor.
+        return timezone(timedelta(hours=3), "Europe/Istanbul")
+
+
+APP_TIMEZONE = load_app_timezone()
+
+
+def today_local():
+    """Today's date in Turkey, whatever time zone the server runs in."""
+    return datetime.now(APP_TIMEZONE).date()
 
 
 load_dotenv()
@@ -291,7 +308,7 @@ def as_invoice_summary(row):
     subtotal_cents = row["subtotal_cents"] if "subtotal_cents" in row.keys() else total_cents
     vat_rate = row["vat_rate"] if "vat_rate" in row.keys() else 0
     remaining_cents = max(0, total_cents - paid_cents)
-    today_str = date.today().isoformat()
+    today_str = today_local().isoformat()
     is_overdue = (row["due_date"] < today_str) and (row["status"] in ("unpaid", "partially_paid"))
     return {
         "id": row["id"],
@@ -785,7 +802,7 @@ def list_invoices():
     if status == "overdue":
         # Gecikmiş = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş (arayüzdeki is_overdue ile aynı kural)
         sql += " AND i.status IN ('unpaid', 'partially_paid') AND i.due_date < ?"
-        params.append(date.today().isoformat())
+        params.append(today_local().isoformat())
     elif status:
         sql += " AND i.status = ?"
         params.append(status)
@@ -1144,7 +1161,7 @@ MONTH_NAMES_TR = [
 @app.get("/api/dashboard/summary")
 @login_required
 def dashboard_summary():
-    today = date.today()
+    today = today_local()
     year_param = request.args.get("year", type=int) or today.year
     month_param = request.args.get("month", type=int) or today.month
 
@@ -1500,7 +1517,7 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
     c.setFont("Helvetica-Bold", 14)
     c.drawRightString(width - 50, height - 60, f"{tr_pdf_safe(month_name)} {year}")
     c.setFont("Helvetica", 8)
-    c.drawRightString(width - 50, height - 75, f"Olusturulma: {date.today().strftime('%d.%m.%Y')}")
+    c.drawRightString(width - 50, height - 75, f"Olusturulma: {today_local().strftime('%d.%m.%Y')}")
     c.setLineWidth(1)
     c.setStrokeColor(green)
     c.line(50, height - 85, width - 50, height - 85)
@@ -1683,7 +1700,7 @@ def export_transactions_csv():
         writer.writerow([r["transaction_date"], type_label, r["category"], r["description"], amount_tl])
 
     csv_data = "\ufeff" + output.getvalue()
-    filename = f"hesap_islemler_{date.today().isoformat()}.csv"
+    filename = f"hesap_islemler_{today_local().isoformat()}.csv"
 
     return Response(
         csv_data.encode("utf-8"),
@@ -1739,7 +1756,7 @@ def export_invoices_csv():
         ])
 
     csv_data = "\ufeff" + output.getvalue()
-    filename = f"hesap_faturalar_{date.today().isoformat()}.csv"
+    filename = f"hesap_faturalar_{today_local().isoformat()}.csv"
 
     return Response(
         csv_data.encode("utf-8"),
@@ -1803,7 +1820,7 @@ def export_summary_pdf():
     if not HAVE_REPORTLAB:
         return jsonify(error="PDF servisi için 'reportlab' kütüphanesi kurulu olmalıdır."), 501
 
-    today = date.today()
+    today = today_local()
     year = request.args.get("year", type=int) or today.year
     month = request.args.get("month", type=int) or today.month
 

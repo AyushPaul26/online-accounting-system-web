@@ -97,6 +97,7 @@ erDiagram
   { "error": "Oturum açmanız gerekiyor." }
   ```
 - **Hata Yanıtları:** Doğrulama hatalarında `400 Bad Request`, bulunamayan kayıtlarda `404 Not Found`, çakışmalarda (aynı fatura no veya ilişkili kayıt silme engeli) `409 Conflict` ve `{"error": "Açıklayıcı Türkçe mesaj"}` döner. Veritabanı başka bir yazma işlemi nedeniyle kilitliyse de `409` döner; istek kısa süre sonra tekrarlanabilir. JSON nesnesi bekleyen uçlar başka türde (dizi, metin, sayı) veya bozuk gövdeye `400` döner. `/api/*` altındaki `404`, `405` ve `500` yanıtları da aynı JSON biçimindedir.
+- **Tarihler:** Gecikme (`is_overdue`, `overdue`) ve varsayılan dönem hesapları sunucunun saat diliminden bağımsız olarak Türkiye tarihine (`Europe/Istanbul`) göre yapılır. `created_at` alanları UTC'dir (`YYYY-MM-DD HH:MM:SS`); istemci gösterirken yerel saate çevirmelidir.
 
 ---
 
