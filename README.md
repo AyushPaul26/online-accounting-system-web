@@ -5,6 +5,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 ## Özellikler
 
 - Kullanıcı adı ve şifreyle kayıt olma, giriş yapma ve oturumu kapatma.
+- Mevcut şifreyi doğrulayarak şifre değiştirme; kullanıcının diğer cihazlardaki oturumları kapanır.
 - Her kullanıcı için ayrı işletme (`business_id`) ve izole muhasebe verileri.
 - Şifrelerin PBKDF2-SHA256 ile hash'lenerek saklanması.
 - Gelir ve gider ekleme, düzenleme ve silme; kategorize edilmiş ilişkisel SQLite kaydı.
@@ -64,7 +65,7 @@ Sunucu, proje klasöründeki `.env` dosyasını (varsa) açılışta otomatik ok
 
 `HESAP_SECRET_KEY` tanımlı değilse (yalnızca geliştirme) sunucu rastgele bir anahtar üretir ve `database/.secret_key` dosyasına kaydeder; böylece sunucu yeniden başladığında oturumlar düşmez. Kodda sabit bir varsayılan anahtar yoktur. Rastgele anahtar üretmek için: `python -c "import secrets; print(secrets.token_hex(32))"`
 
-Bir adresten aynı kullanıcı adına 1 dakikada 10, bütün kullanıcı adlarına toplam 50 hatalı giriş yapılırsa yeni denemeler `429` alır; başarılı girişler sayılmaz. Kayıt isteklerinde sınır adres başına dakikada 10'dur. Uygulama bir proxy arkasındaysa `HESAP_PROXY_COUNT` değerini ayarlayın; yoksa bütün ziyaretçiler aynı adresten geliyor görünür. Sayaçlar bellekte tutulur: sunucu yeniden başlayınca sıfırlanır ve birden çok sunucu işlemi arasında paylaşılmaz.
+Bir adresten aynı kullanıcı adına 1 dakikada 10, bütün kullanıcı adlarına toplam 50 hatalı giriş yapılırsa yeni denemeler `429` alır; başarılı girişler sayılmaz. Kayıt isteklerinde sınır adres başına dakikada 10'dur. Şifre değiştirirken mevcut şifre, adresten bağımsız olarak hesap başına dakikada 10 kez hatalı girilebilir. Uygulama bir proxy arkasındaysa `HESAP_PROXY_COUNT` değerini ayarlayın; yoksa bütün ziyaretçiler aynı adresten geliyor görünür. Sayaçlar bellekte tutulur: sunucu yeniden başlayınca sıfırlanır ve birden çok sunucu işlemi arasında paylaşılmaz.
 
 Yanıtlarda `Content-Security-Policy` başlığı gönderilir: tarayıcı yalnızca uygulamanın kendi script ve stil dosyalarını çalıştırır. Bu yüzden HTML'e satır içi `<script>`, `<style>`, `style="..."` veya `onclick="..."` eklemeyin; çalışmazlar. `HESAP_HTTPS=1` iken `Strict-Transport-Security` başlığı da (1 yıl) gönderilir.
 
@@ -87,9 +88,9 @@ Kurulum hazır hesap açmaz. Yalnızca demo veri scripti (`database/seed_demo.py
 - Kullanıcı adı: `user`
 - Şifre: `user`
 
-Bu şifre herkesçe bilinir; bu yüzden `HESAP_HTTPS=1` iken bu hesapla giriş engellenir. Eski sürümün `init_db.py` ile açtığı `user` hesabı silinmez, ama aynı kural ona da uygulanır. Uygulamada şifre değiştirme ekranı olmadığından, gerçek kayıtlarınız için kendi hesabınızı açın.
+Bu şifre herkesçe bilinir; bu yüzden `HESAP_HTTPS=1` iken bu hesapla giriş engellenir. Eski sürümün `init_db.py` ile açtığı `user` hesabı silinmez, ama aynı kural ona da uygulanır. Bu hesabı üretimde kullanacaksanız şifresini `HESAP_HTTPS=1` ayarını açmadan önce değiştirin; ayar açıldıktan sonra `user` şifresiyle giriş yapılamadığı için şifre uygulamadan değiştirilemez.
 
-Giriş ekranındaki **Hesap oluştur** seçeneğiyle yeni hesap açılabilir. Kullanıcı adı 3–40 karakter uzunluğunda olmalı ve İngilizce harf, sayı ya da alt çizgi içermelidir. Yeni hesap şifresi en az 8 karakter olmalıdır.
+Giriş ekranındaki **Hesap oluştur** seçeneğiyle yeni hesap açılabilir. Kullanıcı adı 3–40 karakter uzunluğunda olmalı ve İngilizce harf, sayı ya da alt çizgi içermelidir. Yeni hesap şifresi 8–128 karakter olmalıdır.
 
 ## Proje yapısı
 
@@ -128,6 +129,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `POST` | `/api/auth/register` | Yeni kullanıcı ve işletme hesabı oluşturur |
 | `POST` | `/api/auth/login` | Kullanıcı oturumu açar |
 | `POST` | `/api/auth/logout` | Kullanıcı oturumunu kapatır |
+| `POST` | `/api/auth/password` | Şifreyi değiştirir ve kullanıcının diğer oturumlarını kapatır |
 | `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı ve işletme adını döner |
 | `GET` | `/api/transactions` | Oturum açmış işletmenin işlemlerini listeler |
 | `POST` | `/api/transactions` | Gelir veya gider kaydı ekler |
