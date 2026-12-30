@@ -59,12 +59,14 @@ Sunucu, proje klasöründeki `.env` dosyasını (varsa) açılışta otomatik ok
 | Değişken | Açıklama |
 | --- | --- |
 | `HESAP_SECRET_KEY` | Oturum çerezlerini imzalayan gizli anahtar. Üretimde zorunludur. |
-| `HESAP_HTTPS` | `1` ise üretim modu: `Secure` çerez, hata ayıklayıcı kapalı, demo hesabıyla giriş engelli ve `HESAP_SECRET_KEY` zorunlu. |
+| `HESAP_HTTPS` | `1` ise üretim modu: `Secure` çerez, hata ayıklayıcı kapalı, demo hesabıyla giriş engelli, HSTS başlığı açık ve `HESAP_SECRET_KEY` zorunlu. |
 | `HESAP_PROXY_COUNT` | Uygulamanın önündeki güvenilen ters proxy sayısı. Varsayılan `0`: `X-Forwarded-For` başlığı yok sayılır. |
 
 `HESAP_SECRET_KEY` tanımlı değilse (yalnızca geliştirme) sunucu rastgele bir anahtar üretir ve `database/.secret_key` dosyasına kaydeder; böylece sunucu yeniden başladığında oturumlar düşmez. Kodda sabit bir varsayılan anahtar yoktur. Rastgele anahtar üretmek için: `python -c "import secrets; print(secrets.token_hex(32))"`
 
 Bir adresten aynı kullanıcı adına 1 dakikada 10, bütün kullanıcı adlarına toplam 50 hatalı giriş yapılırsa yeni denemeler `429` alır; başarılı girişler sayılmaz. Kayıt isteklerinde sınır adres başına dakikada 10'dur. Uygulama bir proxy arkasındaysa `HESAP_PROXY_COUNT` değerini ayarlayın; yoksa bütün ziyaretçiler aynı adresten geliyor görünür. Sayaçlar bellekte tutulur: sunucu yeniden başlayınca sıfırlanır ve birden çok sunucu işlemi arasında paylaşılmaz.
+
+Yanıtlarda `Content-Security-Policy` başlığı gönderilir: tarayıcı yalnızca uygulamanın kendi script ve stil dosyalarını çalıştırır. Bu yüzden HTML'e satır içi `<script>`, `<style>`, `style="..."` veya `onclick="..."` eklemeyin; çalışmazlar. `HESAP_HTTPS=1` iken `Strict-Transport-Security` başlığı da (1 yıl) gönderilir.
 
 ## Veritabanı güncellemeleri
 
@@ -107,6 +109,7 @@ online-accounting-system-web/
 ├── app.js                   # Arayüz davranışı ve API çağrıları
 ├── index.html               # Gelir-gider ve muhasebe ekranı
 ├── login.html               # Giriş ve kayıt ekranı
+├── login.js                 # Giriş ve kayıt ekranının davranışı
 ├── server.py                # Flask uygulaması ve tüm REST API uçları
 ├── styles.css               # Açık/koyu tema ve duyarlı stiller
 └── requirements.txt         # Python bağımlılıkları (Flask, ReportLab)

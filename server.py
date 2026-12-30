@@ -195,11 +195,26 @@ def rate_limit_auth(function):
     return wrapped
 
 
+# Bütün script ve stiller kendi dosyalarımızdan gelir; satır içi kod çalışmaz.
+CONTENT_SECURITY_POLICY = "; ".join((
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+))
+
+
 @app.after_request
 def apply_security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+    if app.config["HTTPS_MODE"]:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
 
 
@@ -548,6 +563,11 @@ def styles():
 @app.get("/app.js")
 def script():
     return send_from_directory(ROOT, "app.js")
+
+
+@app.get("/login.js")
+def login_script():
+    return send_from_directory(ROOT, "login.js")
 
 
 @app.get("/vendor/chart.umd.js")

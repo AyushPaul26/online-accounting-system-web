@@ -5,6 +5,7 @@ import csv
 import io
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import tempfile
@@ -424,6 +425,53 @@ class DefaultAccountTests(unittest.TestCase):
             self.assertNotIn("Set-Cookie", blocked.headers)
             self.assertEqual(self.login("user", "yanlis").status_code, 401)
             self.assertEqual(self.login("gercek", "guclu_sifre_1").status_code, 200)
+
+
+class BrowserPolicyTests(unittest.TestCase):
+    """CSP ve HSTS başlıkları; sayfalar satır içi script veya stile dayanmamalı (#53)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        server.DB_PATH = Path(self.tmp.name) / "hesap.db"
+        server.app.config["TESTING"] = True
+        self.client = server.app.test_client()
+
+    def headers(self, path):
+        res = self.client.get(path)
+        res.close()
+        return res.headers
+
+    def test_every_response_has_a_strict_script_policy(self):
+        for path in ("/giris", "/login.js", "/api/customers", "/olmayan-sayfa"):
+            with self.subTest(path):
+                policy = dict(part.strip().split(" ", 1) for part in
+                              self.headers(path)["Content-Security-Policy"].split(";"))
+                self.assertEqual(policy["default-src"], "'self'")
+                self.assertEqual(policy["script-src"], "'self'")
+                self.assertEqual(policy["object-src"], "'none'")
+                self.assertEqual(policy["frame-ancestors"], "'self'")
+
+    def test_hsts_is_sent_only_in_https_mode(self):
+        with patch.dict(server.app.config, HTTPS_MODE=False):
+            self.assertNotIn("Strict-Transport-Security", self.headers("/giris"))
+        with patch.dict(server.app.config, HTTPS_MODE=True):
+            self.assertRegex(self.headers("/giris")["Strict-Transport-Security"], r"^max-age=[1-9]\d{6,}$")
+
+    def test_pages_have_no_inline_script_style_or_event_handler(self):
+        for name in ("login.html", "index.html"):
+            html = (ROOT_DIR / name).read_text(encoding="utf-8")
+            with self.subTest(name):
+                self.assertEqual(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html, re.I), [])
+                self.assertEqual(re.findall(r"<style\b|<[^>]+\s(?:style|on[a-z]+)\s*=", html, re.I), [])
+
+    def test_login_script_is_served(self):
+        self.assertIn('src="/login.js"', (ROOT_DIR / "login.html").read_text(encoding="utf-8"))
+        res = self.client.get("/login.js")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("javascript", res.content_type)
+        self.assertIn("/api/auth/login", res.get_data(as_text=True))
+        res.close()
 
 
 if __name__ == "__main__":
