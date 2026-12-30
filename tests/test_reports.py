@@ -132,7 +132,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
 
         text = res.data.decode("utf-8")
         self.assertTrue(text.startswith("\ufeff"))
-        self.assertIn("Fatura No;Müşteri;Düzenleme Tarihi;Vade Tarihi;Durum;Toplam Tutar (TL);Tahsil Edilen (TL);Kalan Bakiye (TL)", text)
+        self.assertIn("Fatura No;Müşteri;Düzenleme Tarihi;Vade Tarihi;Durum;Toplam Tutar (TL);Tahsil Edilen (TL);İade Edilen (TL);Kalan Bakiye (TL)", text)
         self.assertIn("FTR-2026-001", text)
         self.assertIn("Yıldız Holding", text)
 

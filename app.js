@@ -9,7 +9,7 @@ const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", 
 const timeZone = "Europe/Istanbul";
 const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); // sv-SE: YYYY-AA-GG
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
-let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, customerRequest = null, companyRequest = null, companySave = null;
+let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, activeRefundInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, customerRequest = null, companyRequest = null, companySave = null;
 const pageSize = 50; // listelerde sayfa başına kayıt
 const vatRates = [0, 1, 10, 20];
 const quantityUnits = ["adet", "saat", "gün", "ay", "kg", "gram", "litre", "metre", "m²", "paket"]; // hesap/invoices.py ile aynı
@@ -391,7 +391,7 @@ function formatTimestamp(value){return value?new Intl.DateTimeFormat("tr-TR",{ti
 function invoiceStatusLabel(status){return({unpaid:"Ödenmedi",partially_paid:"Kısmi ödendi",paid:"Ödendi",cancelled:"İptal"})[status]||status;}
 function invoiceStatusClass(status){return({unpaid:"unpaid",partially_paid:"partial",paid:"paid",cancelled:"cancelled",overdue:"overdue"})[status]||"";}
 function invoiceDisplayStatus(invoice){return invoice.is_overdue?"overdue":invoice.status;}
-function invoiceDisplayStatusLabel(invoice){return invoice.is_overdue?"Gecikmiş":invoiceStatusLabel(invoice.status);}
+function invoiceDisplayStatusLabel(invoice){return `${invoice.is_overdue?"Gecikmiş":invoiceStatusLabel(invoice.status)}${invoice.refunded_cents?invoice.refunded_cents>=invoice.paid_cents?" · iade edildi":" · kısmi iade":""}`;}
 function invoiceRow(invoice){
  const row=document.createElement("tr");
  if(invoice.is_overdue)row.classList.add("invoice-overdue-row");
@@ -487,6 +487,20 @@ function invoiceParty(title,party){ // satıcı veya müşteri; boş bilginin et
  if(details.childElementCount)box.append(details);
  return box;
 }
+function invoiceHistory(invoice){ // tahsilat, iade ve iptal; eskiden yeniye
+ const entries=[...invoice.payments.map(payment=>({date:payment.payment_date,label:"Tahsilat",cents:payment.amount_cents,remove:()=>deleteInvoicePayment(invoice,payment)})),
+  ...invoice.refunds.map(refund=>({date:refund.refund_date,label:"İade",cents:-refund.amount_cents,remove:()=>deleteInvoiceRefund(invoice,refund)}))].sort((a,b)=>a.date.localeCompare(b.date));
+ if(!entries.length&&!invoice.cancelled_at){const empty=document.createElement("p");empty.className="payment-history-empty";empty.textContent="Bu faturaya henüz tahsilat girilmedi.";return empty;}
+ const wrap=document.createElement("div"),table=document.createElement("table"),body=document.createElement("tbody");wrap.className="table-wrap payment-history-wrap";
+ table.innerHTML="<thead><tr><th>TARİH</th><th>İŞLEM</th><th class=amount-cell>TUTAR</th><th></th></tr></thead>";
+ for(const entry of entries){
+  const row=document.createElement("tr"),actions=cell(""),remove=document.createElement("button"),date=formatDate(entry.date);
+  remove.type="button";remove.className="row-action delete";remove.textContent="Sil";remove.setAttribute("aria-label",`${date} tarihli ${entry.label==="İade"?"iadeyi":"tahsilatı"} sil`);remove.addEventListener("click",entry.remove);
+  actions.append(remove);row.append(cell(date),cell(entry.label),cell(currency(entry.cents),"amount-cell"),actions);body.append(row);
+ }
+ if(invoice.cancelled_at){const row=document.createElement("tr");row.append(cell(formatTimestamp(invoice.cancelled_at)),cell("Fatura iptal edildi"),cell("—","amount-cell"),cell(""));body.append(row);}
+ table.append(body);wrap.append(table);return wrap;
+}
 async function openInvoiceDetail(invoiceId){
  $("invoice-detail-title").textContent="Fatura yükleniyor…"; $("invoice-detail-body").replaceChildren(); if(!$("invoice-detail-dialog").open)$("invoice-detail-dialog").showModal();
  try{
@@ -498,16 +512,16 @@ async function openInvoiceDetail(invoiceId){
   for(const item of invoice.items){const row=document.createElement("tr");row.append(cell(item.description),cell(`${quantityText(item.quantity_milli)} ${item.unit}`,"amount-cell"),cell(currency(item.unit_amount_cents),"amount-cell"),cell(`%${item.vat_rate}`,"amount-cell"),cell(currency(item.total_cents),"amount-cell"));tbody.append(row);}
   table.append(tbody);prepareCardTable(table);tableWrap.append(table);body.append(tableWrap);
   const totals=document.createElement("div");totals.className="invoice-detail-totals";
-  totals.append(totalLine("Ara toplam",invoice.subtotal_cents),...vatLines(invoice.vat_breakdown),totalLine("Genel toplam",invoice.total_cents,true),totalLine("Toplam tahsilat",invoice.paid_cents),totalLine("Kalan bakiye",invoice.remaining_cents));body.append(totals);
-  const historyHeading=document.createElement("h3");historyHeading.className="payment-history-heading";historyHeading.textContent="Tahsilat geçmişi";body.append(historyHeading);
-  if(invoice.payments.length){const history=document.createElement("div");history.className="table-wrap payment-history-wrap";const historyTable=document.createElement("table");historyTable.innerHTML="<thead><tr><th>TAHSİLAT TARİHİ</th><th class=amount-cell>TUTAR</th><th></th></tr></thead>";const historyBody=document.createElement("tbody");for(const payment of invoice.payments){const row=document.createElement("tr");row.append(cell(formatDate(payment.payment_date)),cell(currency(payment.amount_cents),"amount-cell"));const removeCell=cell(""),removeButton=document.createElement("button");removeButton.type="button";removeButton.className="row-action delete";removeButton.textContent="Sil";removeButton.setAttribute("aria-label",`${formatDate(payment.payment_date)} tarihli tahsilatı sil`);removeButton.addEventListener("click",()=>deleteInvoicePayment(invoice,payment));removeCell.append(removeButton);row.append(removeCell);historyBody.append(row);}historyTable.append(historyBody);history.append(historyTable);body.append(history);}else{const emptyHistory=document.createElement("p");emptyHistory.className="payment-history-empty";emptyHistory.textContent="Bu faturaya henüz tahsilat girilmedi.";body.append(emptyHistory);}
+  totals.append(totalLine("Ara toplam",invoice.subtotal_cents),...vatLines(invoice.vat_breakdown),totalLine("Genel toplam",invoice.total_cents,true),totalLine("Toplam tahsilat",invoice.paid_cents),...(invoice.refunded_cents?[totalLine("Toplam iade",invoice.refunded_cents)]:[]),totalLine("Kalan bakiye",invoice.remaining_cents));body.append(totals);
+  const historyHeading=document.createElement("h3");historyHeading.className="payment-history-heading";historyHeading.textContent="Tahsilat ve iade geçmişi";body.append(historyHeading,invoiceHistory(invoice));
   const actionWrap=document.createElement("div");actionWrap.className="invoice-detail-actions";
   const addAction=(label,className,handler)=>{const button=document.createElement("button");button.type="button";button.className=className;button.textContent=label;button.addEventListener("click",()=>handler(button));actionWrap.append(button);};
   const hasPayments=invoice.payments.length>0,isCancelled=invoice.status==="cancelled",canModify=!hasPayments&&!isCancelled;
   if(!hasPayments)addAction("Sil","danger-button",()=>deleteInvoice(invoice));
-  if(canModify)addAction("İptal et","secondary",()=>cancelInvoice(invoice));
+  if(!isCancelled)addAction("İptal et","secondary",()=>cancelInvoice(invoice));
   if(canModify)addAction("Düzenle","secondary",()=>openInvoiceDialog(invoice));
   addAction("⇩ PDF indir","secondary",button=>downloadReport(`/api/reports/invoices/${invoice.id}/pdf`,`fatura_${invoice.invoice_number.replace(/[^\w.-]+/g,"_")}.pdf`,button,"Hazırlanıyor…","Fatura PDF'i indirildi."));
+  if(invoice.paid_cents>invoice.refunded_cents)addAction("İade et","secondary",()=>openInvoiceRefund(invoice));
   if(invoice.remaining_cents>0&&!isCancelled)addAction("＋ Tahsilat Ekle","primary",()=>openInvoicePayment(invoice));
   body.append(actionWrap);
  }catch(error){$("invoice-detail-title").textContent="Fatura ayrıntısı açılamadı";const note=document.createElement("p");note.className="form-error";note.textContent=error.message;$("invoice-detail-body").append(note);}
@@ -519,6 +533,14 @@ async function openInvoicePayment(invoice){
  $("invoice-payment-balance").textContent=`Kalan bakiye: ${currency(invoice.remaining_cents)}`;
  const amount=$("invoice-payment-amount"); amount.min="0.01"; amount.max=(invoice.remaining_cents/100).toFixed(2); amount.value=(invoice.remaining_cents/100).toFixed(2);
  const paymentDate=$("invoice-payment-date"); paymentDate.value=today(); paymentDate.min=invoice.issue_date; paymentDate.max=today(); fillCategorySelect($("invoice-payment-category"),categoriesOf("income"),defaultCategory("income")?.id); $("invoice-payment-error").textContent=""; $("invoice-payment-dialog").showModal(); amount.focus();
+}
+
+function openInvoiceRefund(invoice){
+ const refundable=invoice.paid_cents-invoice.refunded_cents, amount=$("invoice-refund-amount"), refundDate=$("invoice-refund-date");
+ activeRefundInvoice=invoice; $("invoice-refund-form").reset(); $("invoice-refund-error").textContent="";
+ $("invoice-refund-title").textContent=`İade et · ${invoice.invoice_number}`; $("invoice-refund-balance").textContent=`İade edilebilir tahsilat: ${currency(refundable)}`;
+ amount.min="0.01"; amount.max=(refundable/100).toFixed(2); amount.value=amount.max;
+ refundDate.value=today(); refundDate.min=invoice.payments[0].payment_date; refundDate.max=today(); $("invoice-refund-dialog").showModal(); amount.focus();
 }
 
 for(const id of ["invoice-add-button","invoice-empty-add"])$(id).addEventListener("click",()=>openInvoiceDialog());
@@ -543,6 +565,19 @@ $("invoice-payment-form").addEventListener("submit",async event=>{
  try{const result=await api(`/api/invoices/${activePaymentInvoice.id}/payments`,{method:"POST",body:JSON.stringify({amount_cents:amountCents,payment_date:paymentDate,category_id:Number($("invoice-payment-category").value)})});const invoiceId=activePaymentInvoice.id;$("invoice-payment-dialog").close();notify(result.message||"Tahsilat kaydedildi.");await refreshView();openInvoiceDetail(invoiceId);}
  catch(error){$("invoice-payment-error").textContent=error.message;recheckCategory(error,$("invoice-payment-category"));}
  finally{button.disabled=false;button.textContent="Tahsilatı kaydet";}
+});
+for(const id of ["invoice-refund-close","invoice-refund-cancel"])$(id).addEventListener("click",()=>$("invoice-refund-dialog").close());
+$("invoice-refund-form").addEventListener("submit",async event=>{
+ event.preventDefault(); const invoice=activeRefundInvoice, refundable=invoice.paid_cents-invoice.refunded_cents, errorBox=$("invoice-refund-error"); errorBox.textContent="";
+ const amount=/^(\d+)(?:\.(\d{1,2}))?$/.exec($("invoice-refund-amount").value), refundDate=$("invoice-refund-date").value, amountCents=amount?Number(amount[1])*100+Number((amount[2]||"").padEnd(2,"0")):0;
+ if(amountCents<1){errorBox.textContent="Geçerli bir iade tutarı girin (en fazla iki ondalık basamak).";return;}
+ if(amountCents>refundable){errorBox.textContent=`İade tutarı iade edilebilir tahsilatı (${currency(refundable)}) aşamaz.`;return;}
+ if(!validDate(refundDate)||refundDate>today()){errorBox.textContent="Geçerli bir iade tarihi girin; ileri tarih seçilemez.";return;}
+ if(refundDate<invoice.payments[0].payment_date){errorBox.textContent="İade tarihi ilk tahsilat tarihinden önce olamaz.";return;}
+ const button=$("invoice-refund-save");button.disabled=true;button.textContent="Kaydediliyor…";
+ try{const result=await api(`/api/invoices/${invoice.id}/refunds`,{method:"POST",body:JSON.stringify({amount_cents:amountCents,refund_date:refundDate})});$("invoice-refund-dialog").close();notify(result.message);await refreshView();openInvoiceDetail(invoice.id);}
+ catch(error){errorBox.textContent=error.message;}
+ finally{button.disabled=false;button.textContent="İadeyi kaydet";}
 });
 $("invoice-form").addEventListener("submit",async event=>{
  event.preventDefault(); $("invoice-form-error").textContent="";
@@ -717,13 +752,14 @@ $("transactions-csv-button").addEventListener("click",event=>downloadListCsv(lis
 $("invoices-csv-button").addEventListener("click",event=>downloadListCsv(lists.invoices,"/api/reports/invoices/export","hesap_faturalar.csv",event.currentTarget,"Faturalar CSV olarak indirildi."));
 
 async function cancelInvoice(invoice){
- if(!confirm(`${invoice.invoice_number} numaralı fatura iptal edilsin mi?\nİptal edilen fatura düzenlenemez ve tahsilat alınamaz.`))return;
+ const refundCents=invoice.paid_cents-invoice.refunded_cents, refundNote=refundCents?`\n\nTahsil edilen ${currency(refundCents)} müşteriye bugün iade edilmiş sayılır ve gider olarak kaydedilir. Tahsilat geçmişi silinmez.`:"";
+ if(!confirm(`${invoice.invoice_number} numaralı fatura iptal edilsin mi?\nİptal edilen fatura düzenlenemez ve tahsilat alınamaz.${refundNote}`))return;
  try{
-  const result=await api(`/api/invoices/${invoice.id}/cancel`,{method:"POST"});
+  const result=await api(`/api/invoices/${invoice.id}/cancel`,{method:"POST",body:JSON.stringify({refund_cents:refundCents})});
   notify(result.message||"Fatura iptal edildi.");
   await refreshView();
   openInvoiceDetail(invoice.id);
- }catch(error){notify(error.message);}
+ }catch(error){notify(error.message);if(error.status===409)openInvoiceDetail(invoice.id);} // tutar bu arada değişmiş olabilir
 }
 async function deleteInvoice(invoice){
  if(!confirm(`${invoice.invoice_number} numaralı fatura kalıcı olarak silinsin mi?\nBu işlem geri alınamaz.`))return;
@@ -735,6 +771,15 @@ async function deleteInvoice(invoice){
  }catch(error){notify(error.message);}
 }
 
+async function deleteInvoiceRefund(invoice,refund){
+ if(!confirm(`${formatDate(refund.refund_date)} tarihli ${currency(refund.amount_cents)} tutarındaki iade silinsin mi?\nİlgili gider kaydı da kaldırılır.`))return;
+ try{
+  const result=await api(`/api/invoices/${invoice.id}/refunds/${refund.id}`,{method:"DELETE"});
+  notify(result.message);
+  await refreshView();
+  openInvoiceDetail(invoice.id);
+ }catch(error){notify(error.message);}
+}
 async function deleteInvoicePayment(invoice,payment){
  if(!confirm(`${formatDate(payment.payment_date)} tarihli ${currency(payment.amount_cents)} tutarındaki tahsilat silinsin mi?\nİlgili gelir kaydı da kaldırılır ve fatura bakiyesi güncellenir.`))return;
  try{

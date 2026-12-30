@@ -50,6 +50,8 @@ JSON_ENDPOINTS = {
     ("PUT", "/api/invoices/<int:invoice_id>"): INVOICE,
     ("POST", "/api/invoices/<int:invoice_id>/payments"): {
         "amount_cents": 10, "payment_date": "2026-01-02", "category_id": 1},
+    ("POST", "/api/invoices/<int:invoice_id>/refunds"): {"amount_cents": 10, "refund_date": "2026-01-02"},
+    ("POST", "/api/invoices/<int:invoice_id>/cancel"): {"refund_cents": 0},
     ("POST", "/api/categories"): {"name": "Danışmanlık", "type": "income"},
     ("PUT", "/api/categories/<int:category_id>"): {"name": "Danışmanlık", "type": "income"},
 }
@@ -73,11 +75,11 @@ AUTH_ENDPOINTS = {
 }
 ENDPOINTS_WITHOUT_BODY = {
     ("POST", "/api/auth/logout"),
-    ("POST", "/api/invoices/<int:invoice_id>/cancel"),
     ("DELETE", "/api/categories/<int:category_id>"),
     ("DELETE", "/api/customers/<int:customer_id>"),
     ("DELETE", "/api/invoices/<int:invoice_id>"),
     ("DELETE", "/api/invoices/<int:invoice_id>/payments/<int:payment_id>"),
+    ("DELETE", "/api/invoices/<int:invoice_id>/refunds/<int:refund_id>"),
     ("DELETE", "/api/transactions/<int:transaction_id>"),
 }
 

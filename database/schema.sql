@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     due_date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'unpaid'
         CHECK (status IN ('unpaid', 'partially_paid', 'paid', 'cancelled')),
+    cancelled_at TEXT, -- NULL: iptal edilmedi veya bu sütundan önce iptal edildi
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (customer_id, business_id)
         REFERENCES customers(id, business_id),
@@ -130,9 +131,24 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
         REFERENCES invoices(id, business_id)
 );
 
+-- Müşteriye geri ödenen tahsilat. Fatura borcunu değiştirmez; gider kaydı transaction_id ile bağlıdır.
+CREATE TABLE IF NOT EXISTS invoice_refunds (
+    id INTEGER PRIMARY KEY,
+    business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    invoice_id INTEGER NOT NULL,
+    amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    refund_date TEXT NOT NULL,
+    transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (invoice_id, business_id)
+        REFERENCES invoices(id, business_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_invoices_business_due
     ON invoices (business_id, due_date);
 CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice
     ON invoice_items (invoice_id);
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice
     ON invoice_payments (invoice_id, payment_date);
+CREATE INDEX IF NOT EXISTS idx_invoice_refunds_invoice
+    ON invoice_refunds (invoice_id, refund_date);

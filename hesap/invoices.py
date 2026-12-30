@@ -1,4 +1,4 @@
-"""Invoices, their lines and their payments."""
+"""Invoices, their lines, payments and refunds."""
 
 from datetime import date
 import re
@@ -7,8 +7,9 @@ from flask import Blueprint, jsonify, request, session
 
 from hesap.billing import load_parties, store_parties
 from hesap.dates import today_local, validate_month
-from hesap.db import MAX_INTEGER, db, lock_for_write, search_pattern
+from hesap.db import MAX_INTEGER, db, lock_for_write, search_key, search_pattern
 from hesap.pagination import load_list, requested_page
+from hesap.pdf import fmt_tl
 from hesap.security import login_required
 
 
@@ -38,11 +39,13 @@ _VAT_BREAKDOWN_SELECT = f"""
 """
 INVOICE_BALANCE_SQL = (
     f"{INVOICE_AMOUNTS_SQL}, "
-    "COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents"
+    "COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents, "
+    "COALESCE((SELECT SUM(amount_cents) FROM invoice_refunds WHERE invoice_id = i.id), 0) AS refunded_cents"
 )
 # as_invoice_summary bu sorgunun satırlarını bekler; WHERE ve sıralama kullanan yerde eklenir.
 INVOICE_COLUMNS = f"""i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-           i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at, {INVOICE_BALANCE_SQL}"""
+           i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at, i.cancelled_at,
+           {INVOICE_BALANCE_SQL}"""
 INVOICE_TABLES = """
     FROM invoices i
     JOIN customers c ON c.id = i.customer_id
@@ -109,7 +112,7 @@ def invoice_filter(args, business_id):
 
 
 def load_invoice(connection, invoice_id, business_id):
-    """Return (invoice, items, VAT breakdown, payments, parties), or None when the business has no such invoice."""
+    """Return (invoice, items, VAT breakdown, payments, refunds, parties), or None when the business has no such invoice."""
     if not connection.in_transaction:
         connection.execute("BEGIN")  # sorgular arasında fatura değişirse döküm toplamı tutmazdı
     row = connection.execute(
@@ -126,7 +129,11 @@ def load_invoice(connection, invoice_id, business_id):
         SELECT id, amount_cents, payment_date, transaction_id, created_at
         FROM invoice_payments WHERE invoice_id = ? ORDER BY payment_date ASC, id ASC
     """, (invoice_id,)).fetchall()
-    return row, items, vat_groups, payments, load_parties(connection, invoice_id)
+    refunds = connection.execute("""
+        SELECT id, amount_cents, refund_date, transaction_id, created_at
+        FROM invoice_refunds WHERE invoice_id = ? ORDER BY refund_date ASC, id ASC
+    """, (invoice_id,)).fetchall()
+    return row, items, vat_groups, payments, refunds, load_parties(connection, invoice_id)
 
 
 def as_invoice_summary(row):
@@ -149,13 +156,15 @@ def as_invoice_summary(row):
         "vat_cents": total_cents - subtotal_cents,
         "total_cents": total_cents,
         "paid_cents": paid_cents,
+        "refunded_cents": row["refunded_cents"],
         "remaining_cents": remaining_cents,
         "is_overdue": is_overdue,
         "created_at": row["created_at"],
+        "cancelled_at": row["cancelled_at"],
     }
 
 
-def as_invoice_detail(row, items, vat_groups, payments, parties):
+def as_invoice_detail(row, items, vat_groups, payments, refunds, parties):
     summary = as_invoice_summary(row)
     summary["items"] = [
         {
@@ -183,6 +192,7 @@ def as_invoice_detail(row, items, vat_groups, payments, parties):
         }
         for p in payments
     ]
+    summary["refunds"] = [dict(refund) for refund in refunds]
     return {**summary, **parties}
 
 
@@ -393,27 +403,36 @@ def update_invoice(invoice_id):
 @bp.post("/api/invoices/<int:invoice_id>/cancel")
 @login_required
 def cancel_invoice(invoice_id):
+    """Cancel an invoice; money that was collected is refunded today, after the client confirms the amount."""
+    payload = request.get_json(silent=True) if request.get_data() else {}
+    if not isinstance(payload, dict):
+        return jsonify(error="İstek gövdesi geçersiz."), 400
     business_id = session["business_id"]
     with db() as connection:
         lock_for_write(connection)
-        invoice = connection.execute("""
-            SELECT status FROM invoices WHERE id = ? AND business_id = ?
-        """, (invoice_id, business_id)).fetchone()
+        invoice = connection.execute(
+            f"{INVOICE_SELECT} WHERE i.id = ? AND i.business_id = ?", (invoice_id, business_id)
+        ).fetchone()
         if invoice is None:
             return jsonify(error="Fatura bulunamadı."), 404
         if invoice["status"] == "cancelled":
             return jsonify(error="Fatura zaten iptal edilmiş."), 400
 
-        has_payments = connection.execute("""
-            SELECT 1 FROM invoice_payments WHERE invoice_id = ? LIMIT 1
-        """, (invoice_id,)).fetchone()
-        if has_payments:
-            return jsonify(error="Üzerinde tahsilat bulunan fatura iptal edilemez."), 409
-
+        refundable = invoice["paid_cents"] - invoice["refunded_cents"]
+        confirmed = payload.get("refund_cents", 0)
+        if type(confirmed) is not int or confirmed != refundable:
+            return jsonify(
+                error=f"Bu faturada iade edilmemiş {fmt_tl(refundable)} tahsilat var. "
+                      "İptal etmek için bu tutarın iade edileceğini onaylayın.",
+                refund_cents=refundable,
+            ), 409
+        if refundable:
+            add_refund(connection, invoice, business_id, refundable, today_local().isoformat())
         connection.execute("""
-            UPDATE invoices SET status = 'cancelled' WHERE id = ? AND business_id = ?
+            UPDATE invoices SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP WHERE id = ? AND business_id = ?
         """, (invoice_id, business_id))
-    return jsonify(id=invoice_id, status="cancelled", message="Fatura iptal edildi.")
+    message = f"Fatura iptal edildi; {fmt_tl(refundable)} iade gider olarak işlendi." if refundable else "Fatura iptal edildi."
+    return jsonify(id=invoice_id, status="cancelled", refund_cents=refundable, message=message)
 
 
 @bp.delete("/api/invoices/<int:invoice_id>")
@@ -436,6 +455,23 @@ def delete_invoice(invoice_id):
     return "", 204
 
 
+def validate_money_entry(payload, label, date_field):
+    """Return (amount in kuruş, date) of a payment or refund; ``label`` starts the error messages."""
+    if not isinstance(payload, dict):
+        raise ValueError("İstek gövdesi geçersiz.")
+    amount_cents, entry_date = payload.get("amount_cents"), payload.get(date_field)
+    if type(amount_cents) is not int or amount_cents <= 0:
+        raise ValueError(f"{label} tutarı pozitif tam sayı (kuruş) olmalıdır.")
+    try:
+        if not isinstance(entry_date, str) or date.fromisoformat(entry_date).isoformat() != entry_date:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"{label} tarihi YYYY-AA-GG biçiminde olmalıdır.") from None
+    if entry_date > today_local().isoformat():
+        raise ValueError(f"{label} tarihi bugünden ileri olamaz.")
+    return amount_cents, entry_date
+
+
 def payment_category(connection, business_id, chosen_id):
     """Id of the income category for a payment; without a choice "Hizmet geliri", else the oldest one."""
     names = {row["id"]: row["name"] for row in connection.execute(
@@ -453,21 +489,10 @@ def payment_category(connection, business_id, chosen_id):
 @login_required
 def create_invoice_payment(invoice_id):
     payload = request.get_json(silent=True)
-    if not isinstance(payload, dict):
-        return jsonify(error="İstek gövdesi geçersiz."), 400
-    amount_cents = payload.get("amount_cents")
-    payment_date = payload.get("payment_date")
-
-    if type(amount_cents) is not int or amount_cents <= 0:
-        return jsonify(error="Tahsilat tutarı pozitif tam sayı (kuruş) olmalıdır."), 400
-
     try:
-        if not isinstance(payment_date, str) or date.fromisoformat(payment_date).isoformat() != payment_date:
-            raise ValueError
-    except (ValueError, TypeError):
-        return jsonify(error="Tahsilat tarihi YYYY-AA-GG biçiminde olmalıdır."), 400
-    if payment_date > today_local().isoformat():
-        return jsonify(error="Tahsilat tarihi bugünden ileri olamaz."), 400
+        amount_cents, payment_date = validate_money_entry(payload, "Tahsilat", "payment_date")
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
 
     business_id = session["business_id"]
     with db() as connection:
@@ -487,7 +512,7 @@ def create_invoice_payment(invoice_id):
 
         remaining = inv["total_cents"] - inv["paid_cents"]
         if amount_cents > remaining:
-            return jsonify(error=f"Tahsilat tutarı kalan bakiyeden (₺{remaining/100:.2f}) fazla olamaz."), 400
+            return jsonify(error=f"Tahsilat tutarı kalan bakiyeden ({fmt_tl(remaining)}) fazla olamaz."), 400
 
         try:
             income_category_id = payment_category(connection, business_id, payload.get("category_id"))
@@ -538,6 +563,16 @@ def delete_invoice_payment(invoice_id, payment_id):
         if payment is None:
             return jsonify(error="Tahsilat kaydı bulunamadı."), 404
 
+        left = connection.execute("""
+            SELECT COALESCE(SUM(amount_cents), 0) AS cents, MIN(payment_date) AS first_date
+            FROM invoice_payments WHERE invoice_id = ? AND id != ?
+        """, (invoice_id, payment_id)).fetchone()
+        refunded = connection.execute("""
+            SELECT SUM(amount_cents) AS cents, MIN(refund_date) AS first_date FROM invoice_refunds WHERE invoice_id = ?
+        """, (invoice_id,)).fetchone()
+        if refunded["cents"] and (refunded["cents"] > left["cents"] or refunded["first_date"] < left["first_date"]):
+            return jsonify(error="Bu tahsilat iade edilmiş görünüyor. Önce iadeyi silin."), 409
+
         connection.execute("DELETE FROM invoice_payments WHERE id = ?", (payment_id,))
         if payment["transaction_id"] is not None:
             connection.execute(
@@ -564,3 +599,88 @@ def delete_invoice_payment(invoice_id, payment_id):
         "invoice_status": new_status,
         "message": "Tahsilat silindi; ilgili gelir kaydı da kaldırıldı.",
     })
+
+
+REFUND_CATEGORY = "İadeler"
+
+
+def refund_category(connection, business_id):
+    """Id of the expense category for refunds, which is added when the business does not have it."""
+    for row in connection.execute(
+            "SELECT id, name FROM categories WHERE business_id = ? AND type = 'expense' ORDER BY id", (business_id,)):
+        if search_key(row["name"]) == search_key(REFUND_CATEGORY):
+            return row["id"]
+    return connection.execute(
+        "INSERT INTO categories (business_id, name, type) VALUES (?, ?, 'expense')", (business_id, REFUND_CATEGORY)
+    ).lastrowid
+
+
+def add_refund(connection, invoice, business_id, amount_cents, refund_date):
+    """Store a refund and its expense record; return (refund id, transaction id)."""
+    transaction_id = connection.execute("""
+        INSERT INTO transactions (business_id, category_id, type, amount_cents, transaction_date, description)
+        VALUES (?, ?, 'expense', ?, ?, ?)
+    """, (business_id, refund_category(connection, business_id), amount_cents, refund_date,
+          f"İade: #{invoice['invoice_number']} - {invoice['customer_name']}")).lastrowid
+    refund_id = connection.execute("""
+        INSERT INTO invoice_refunds (business_id, invoice_id, amount_cents, refund_date, transaction_id)
+        VALUES (?, ?, ?, ?, ?)
+    """, (business_id, invoice["id"], amount_cents, refund_date, transaction_id)).lastrowid
+    return refund_id, transaction_id
+
+
+@bp.post("/api/invoices/<int:invoice_id>/refunds")
+@login_required
+def create_invoice_refund(invoice_id):
+    """Give back all or part of the collected money; the debt and the status of the invoice stay the same."""
+    payload = request.get_json(silent=True)
+    try:
+        amount_cents, refund_date = validate_money_entry(payload, "İade", "refund_date")
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+
+    business_id = session["business_id"]
+    with db() as connection:
+        lock_for_write(connection)
+        invoice = connection.execute(
+            f"{INVOICE_SELECT} WHERE i.id = ? AND i.business_id = ?", (invoice_id, business_id)
+        ).fetchone()
+        if invoice is None:
+            return jsonify(error="Fatura bulunamadı."), 404
+        refundable = invoice["paid_cents"] - invoice["refunded_cents"]
+        if refundable <= 0:
+            return jsonify(error="Bu faturada iade edilecek tahsilat yok."), 400
+        if amount_cents > refundable:
+            return jsonify(error=f"İade tutarı iade edilebilir tahsilattan ({fmt_tl(refundable)}) fazla olamaz."), 400
+        first_payment = connection.execute(
+            "SELECT MIN(payment_date) FROM invoice_payments WHERE invoice_id = ?", (invoice_id,)).fetchone()[0]
+        if refund_date < first_payment:
+            return jsonify(error="İade tarihi ilk tahsilat tarihinden önce olamaz."), 400
+        refund_id, transaction_id = add_refund(connection, invoice, business_id, amount_cents, refund_date)
+
+    return jsonify({
+        "refund_id": refund_id,
+        "invoice_id": invoice_id,
+        "amount_cents": amount_cents,
+        "refund_date": refund_date,
+        "transaction_id": transaction_id,
+        "message": "İade kaydedildi ve mali hareketlere gider olarak işlendi.",
+    }), 201
+
+
+@bp.delete("/api/invoices/<int:invoice_id>/refunds/<int:refund_id>")
+@login_required
+def delete_invoice_refund(invoice_id, refund_id):
+    """Undo a wrong refund together with its expense record."""
+    business_id = session["business_id"]
+    with db() as connection:
+        lock_for_write(connection)
+        refund = connection.execute("""
+            SELECT transaction_id FROM invoice_refunds WHERE id = ? AND invoice_id = ? AND business_id = ?
+        """, (refund_id, invoice_id, business_id)).fetchone()
+        if refund is None:
+            return jsonify(error="İade kaydı bulunamadı."), 404
+        connection.execute("DELETE FROM invoice_refunds WHERE id = ?", (refund_id,))
+        connection.execute(
+            "DELETE FROM transactions WHERE id = ? AND business_id = ?", (refund["transaction_id"], business_id))
+    return jsonify(invoice_id=invoice_id, message="İade silindi; ilgili gider kaydı da kaldırıldı.")

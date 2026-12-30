@@ -205,11 +205,37 @@ def _add_invoice_counters(connection: sqlite3.Connection) -> None:
         count_used_numbers(connection)
 
 
+def _add_refunds(connection: sqlite3.Connection) -> None:
+    """Add the empty refund table and the time of cancellation (unknown for old invoices)."""
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(invoices)")}
+    if not columns:
+        return
+    if "cancelled_at" not in columns:
+        connection.execute("ALTER TABLE invoices ADD COLUMN cancelled_at TEXT")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS invoice_refunds (
+            id INTEGER PRIMARY KEY,
+            business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+            invoice_id INTEGER NOT NULL,
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            refund_date TEXT NOT NULL,
+            transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (invoice_id, business_id)
+                REFERENCES invoices(id, business_id)
+        )
+    """)
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_invoice_refunds_invoice ON invoice_refunds (invoice_id, refund_date)")
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
 
     Everything happens in one transaction that the caller commits; after an
     error or a crash the file is as it was before.
+
+    v10: ``invoice_refunds`` and ``invoices.cancelled_at``; no record changes.
 
     v9: ``businesses.invoice_prefix`` and ``invoice_counters``. Old invoices keep
     their numbers; new ones continue after them.
@@ -245,6 +271,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
         _move_vat_rates_to_items(connection)
         _scale_quantities(connection)  # önceki adımlar eski quantity sütununu okur
         _add_invoice_counters(connection)
+        _add_refunds(connection)
     except BaseException:
         if owns_transaction:
             connection.rollback()

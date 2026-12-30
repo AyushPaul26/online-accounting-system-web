@@ -5,7 +5,7 @@ from datetime import timedelta
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
-from browser_case import NOW, TODAY, BrowserTestCase, expect
+from browser_case import NOW, TODAY, TODAY_TEXT, BrowserTestCase, expect
 
 NO_INVOICES = {"items": [], "total": 0, "page": 1, "limit": 50}
 
@@ -422,6 +422,46 @@ class PaymentTests(BrowserTestCase):
         self.page.reload()
         expect(self.row("transactions", "Kalacak")).to_have_count(1)  # liste sunucudan geldi
         expect(self.row("transactions", "FTR-2026-001")).to_have_count(0)
+
+    def history(self):
+        """Geçmiş tablosu: (tarih, işlem, tutar) satırları."""
+        rows = self.detail.locator(".payment-history-wrap tbody tr")
+        return [tuple(row.locator("td").all_inner_texts()[:3]) for row in rows.all()]
+
+    def test_refund_is_an_expense_and_can_be_deleted(self):
+        self.add_payment("1200")
+        self.detail.get_by_role("button", name="İade et").click()
+        form = self.page.locator("#invoice-refund-form")
+        expect(form).to_contain_text("₺1.200,00")
+        expect(form.get_by_label("İade tutarı")).to_have_value("1200.00")
+        expect(form.get_by_label("İade tarihi")).to_have_value(TODAY)
+        form.get_by_label("İade tutarı").fill("200.50")
+        form.get_by_role("button", name="İadeyi kaydet").click()
+        self.expect_toast("İade kaydedildi ve mali hareketlere gider olarak işlendi.")
+        expect(self.detail.locator(".invoice-detail-meta")).to_contain_text("Ödendi · kısmi iade")
+        expect(self.detail.locator(".invoice-detail-totals")).to_contain_text("Toplam iade")
+        self.assertEqual(self.history(), [(TODAY_TEXT, "Tahsilat", "₺1.200,00"), (TODAY_TEXT, "İade", "-₺200,50")])
+        self.detail.get_by_role("button", name="Kapat").click()
+
+        self.open_page("transactions")
+        expense = self.page.locator("#rows tr").filter(has_text="İadeler")
+        expect(expense).to_contain_text("₺200,50")
+        expect(self.row_button(expense, "Sil")).to_have_count(0)  # yalnızca faturadan yönetilir
+        self.row_button(expense, "Faturayı aç").click()
+        self.click_and_confirm(self.detail.get_by_role("button", name="iadeyi sil"), "tutarındaki iade silinsin mi?")
+        self.expect_toast("İade silindi; ilgili gider kaydı da kaldırıldı.")
+        expect(self.detail.locator(".invoice-detail-totals")).not_to_contain_text("Toplam iade")
+        expect(expense).to_have_count(0)
+
+    def test_paid_invoice_is_cancelled_after_the_amount_is_confirmed(self):
+        self.add_payment("450")
+        self.click_and_confirm(self.detail.get_by_role("button", name="İptal et"), "Tahsil edilen ₺450,00 müşteriye bugün iade")
+        self.expect_toast("Fatura iptal edildi; 450,00 TL iade gider olarak işlendi.")
+        expect(self.detail.locator(".invoice-detail-meta")).to_contain_text("İptal · iade edildi")
+        history = self.history()
+        self.assertEqual([row[1] for row in history], ["Tahsilat", "İade", "Fatura iptal edildi"])
+        for name in ("İptal et", "İade et", "Tahsilat Ekle", "Düzenle"):
+            expect(self.detail.get_by_role("button", name=name)).to_have_count(0)
 
 
 if __name__ == "__main__":

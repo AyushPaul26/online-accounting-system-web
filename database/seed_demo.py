@@ -23,7 +23,7 @@ from hesap.billing import store_parties
 TURKEY_TIME = timezone(timedelta(hours=3))  # Türkiye 2016'dan beri sabit UTC+3 kullanıyor
 
 # Silme sırası yabancı anahtarlara göredir; fatura kalemleri faturayla birlikte silinir.
-RECORD_TABLES = ("invoice_payments", "invoices", "customers", "transactions")
+RECORD_TABLES = ("invoice_refunds", "invoice_payments", "invoices", "customers", "transactions")
 
 
 class SeedError(Exception):

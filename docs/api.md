@@ -82,6 +82,16 @@ erDiagram
         TEXT issue_date "YYYY-MM-DD"
         TEXT due_date "YYYY-MM-DD"
         TEXT status "unpaid | partially_paid | paid | cancelled"
+        TEXT cancelled_at "NULL olabilir"
+    }
+    invoice_refunds {
+        INTEGER id PK
+        INTEGER business_id FK
+        INTEGER invoice_id FK
+        INTEGER amount_cents
+        TEXT refund_date "YYYY-MM-DD"
+        INTEGER transaction_id FK "gider kaydı"
+        TEXT created_at
     }
     invoice_items {
         INTEGER id PK
@@ -269,7 +279,7 @@ Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (e
     }
   ]
   ```
-Bir fatura tahsilatından otomatik oluşan gelir kayıtlarında ayrıca `"invoice_id": 7` alanı bulunur (kayıt **kilitlidir**, aşağıya bakın).
+Bir fatura tahsilatından oluşan gelir ve iadesinden oluşan gider kayıtlarında ayrıca `"invoice_id": 7` alanı bulunur (kayıt **kilitlidir**, aşağıya bakın).
 
 ### `POST /api/transactions`
 Yeni gelir veya gider ekler. `category`, işletmenin o türdeki kategorilerinden birinin tam adıdır; yoksa `400` döner.
@@ -287,11 +297,11 @@ Yeni gelir veya gider ekler. `category`, işletmenin o türdeki kategorilerinden
 
 ### `PUT /api/transactions/<id>`
 Belirtilen işlemi günceller. Gövde şeması `POST` ile aynıdır.
-Bir fatura tahsilatından oluşan gelir kaydı için `409 Conflict` döner: bu kayıt doğrudan değiştirilemez; tutarlılık için ilgili faturanın tahsilat geçmişi kullanılmalıdır.
+Bir fatura tahsilatından veya iadesinden oluşan kayıt için `409 Conflict` döner: bu kayıt doğrudan değiştirilemez; tutarlılık için ilgili faturanın tahsilat ve iade geçmişi kullanılmalıdır.
 
 ### `DELETE /api/transactions/<id>`
 İşlemi siler. Başarılı olduğunda `204 No Content` döner.
-Fatura tahsilatından oluşan gelir kayıtları için `409 Conflict` döner; tahsilatı geri almak için `DELETE /api/invoices/<id>/payments/<payment_id>` kullanın.
+Fatura tahsilatından veya iadesinden oluşan kayıtlar için `409 Conflict` döner; geri almak için `DELETE /api/invoices/<id>/payments/<payment_id>` veya `DELETE /api/invoices/<id>/refunds/<refund_id>` kullanın.
 
 ### `POST /api/transactions/import`
 Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları veritabanına tek seferde aktarır. Arayüz bunu, işletmenin hiç işlemi yokken ve tarayıcıda eski kayıt varsa, kayıt sayısını gösterip kullanıcının onayını aldıktan sonra çağırır; başarılı olursa yerel kayıtları siler. Onay verilmezse kayıtlar tarayıcıda kalır.
@@ -430,15 +440,17 @@ Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden e
       "vat_cents": 850000,
       "total_cents": 5850000,
       "paid_cents": 2000000,
+      "refunded_cents": 0,
       "remaining_cents": 3850000,
       "is_overdue": true,
-      "created_at": "2026-11-09 15:40:00"
+      "created_at": "2026-11-09 15:40:00",
+      "cancelled_at": null
     }
   ]
   ```
 
 ### `GET /api/invoices/<id>`
-Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) (`vat_breakdown`), tahsilat geçmişini (`payments`) ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
+Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) (`vat_breakdown`), tahsilat (`payments`) ve iade (`refunds`: `id`, `amount_cents`, `refund_date`, `transaction_id`, `created_at`) geçmişini ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   {
@@ -453,8 +465,10 @@ Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) 
     "vat_cents": 850000,
     "total_cents": 5850000,
     "paid_cents": 2000000,
+    "refunded_cents": 0,
     "remaining_cents": 3850000,
     "is_overdue": true,
+    "cancelled_at": null,
     "items": [
       {
         "id": 1,
@@ -488,6 +502,7 @@ Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) 
         "created_at": "2026-11-09 15:41:00"
       }
     ],
+    "refunds": [],
     "seller": {
       "name": "Örnek Atölye Ltd.",
       "address": "Deneme Sokak No: 1\nKadıköy / İstanbul",
@@ -567,7 +582,13 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
 Henüz tahsilat yapılmamış bir faturayı ve kalemlerini günceller (`200 OK`). Gövde `POST` ile aynıdır; kalemlerin tamamı gönderilenlerle değiştirilir. Faturada saklanan [taraf bilgileri](#faturadaki-taraf-bilgileri) de yenilenir.
 
 ### `POST /api/invoices/<id>/cancel`
-Tahsilatı bulunmayan faturayı iptal (`cancelled`) durumuna çeker (`200 OK`).
+Faturayı iptal eder (`cancelled`, `200 OK`) ve zamanı `cancelled_at` alanına yazar. Tahsilat geçmişi silinmez.
+- Faturada iade edilmemiş tahsilat varsa gövdede bu tutar onaylanır; tutar aynı işlemde bugünün tarihiyle [iade edilir](#post-apiinvoicesidrefunds):
+  ```json
+  { "refund_cents": 12000 }
+  ```
+- Gövde yoksa `refund_cents` `0` sayılır; tahsilatı olmayan fatura gövdesiz iptal edilebilir.
+- **Çakışma (`409 Conflict`):** Onaylanan tutar güncel tutardan farklıysa hiçbir şey değişmez. Yanıttaki `refund_cents` onaylanması gereken tutardır.
 
 ### `DELETE /api/invoices/<id>`
 Tahsilatı bulunmayan faturayı siler (`204 No Content`).
@@ -608,6 +629,20 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
     "message": "Tahsilat silindi; ilgili gelir kaydı da kaldırıldı."
   }
   ```
+Tahsilatın iade edilmiş kısmı kalan tahsilatla karşılanmıyorsa `409` döner; önce iade silinir.
+
+### `POST /api/invoices/<id>/refunds`
+Tahsil edilen paranın tamamını veya bir kısmını iade eder. İade, tarihinde "İadeler" kategorisinde `expense` (gider) kaydı olur; kategori yoksa eklenir. Tahsilatlar, fatura durumu ve kalan borç değişmez. İptal edilmiş faturaya da iade eklenebilir.
+- **İstek Gövdesi:**
+  ```json
+  { "amount_cents": 5000, "refund_date": "2026-11-12" }
+  ```
+  - Tutar, tahsil edilen ile daha önce iade edilenin farkını aşamaz.
+  - Tarih ilk tahsilattan önce veya bugünden ileri olamaz.
+- **Başarılı Yanıt (`201 Created`):** `refund_id`, `invoice_id`, `amount_cents`, `refund_date`, `transaction_id`, `message`.
+
+### `DELETE /api/invoices/<id>/refunds/<refund_id>`
+Hatalı girilen iadeyi ve gider kaydını birlikte siler (`200 OK`).
 
 ---
 

@@ -24,6 +24,8 @@ class FrontendWiringTests(unittest.TestCase):
         expected = {
             "fatura düzenleme (PUT)": r'/api/invoices/\$\{editing\}`,\{method:"PUT"',
             "fatura iptali": r"/api/invoices/\$\{invoice\.id\}/cancel",
+            "iade": r'/api/invoices/\$\{invoice\.id\}/refunds`,\{method:"POST"',
+            "iade silme": r'/api/invoices/\$\{invoice\.id\}/refunds/\$\{refund\.id\}`,\{method:"DELETE"',
             "fatura silme": r'/api/invoices/\$\{invoice\.id\}`,\{method:"DELETE"',
             "fatura PDF": r"/api/reports/invoices/\$\{invoice\.id\}/pdf",
             "fatura CSV": r"/api/reports/invoices/export",
@@ -73,6 +75,8 @@ class FrontendWiringTests(unittest.TestCase):
             ("async function cancelInvoice(", "\n}"),
             ("async function deleteInvoice(", "\n}"),
             ("async function deleteInvoicePayment(", "\n}"),
+            ("async function deleteInvoiceRefund(", "\n}"),
+            ('$("invoice-refund-form").addEventListener("submit"', "\n});"),
             ("async function offerLegacyImport()", "\n}"),
         ):
             with self.subTest(start):

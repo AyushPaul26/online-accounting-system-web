@@ -1599,7 +1599,7 @@ dialog {
   font-size: 14px;
 }
 .payment-history-wrap {
-  max-height: 220px;
+  max-height: 380px;
   overflow: auto;
 }
 .payment-history-wrap table {

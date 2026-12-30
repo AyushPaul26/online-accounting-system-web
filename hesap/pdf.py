@@ -233,6 +233,8 @@ def generate_invoice_pdf(invoice):
         totals += [(f"KDV (%{group['vat_rate']}):", group["vat_cents"]) for group in vat_groups]
     totals.append(("GENEL TOPLAM:", invoice["total_cents"]))
     totals.append(("TAHSİL EDİLEN:", invoice["paid_cents"]))
+    if invoice.get("refunded_cents"):
+        totals.append(("İADE EDİLEN:", invoice["refunded_cents"]))
     totals.append(("KALAN BAKİYE:", invoice["remaining_cents"]))
     totals = [(label, fmt_tl(cents)) for label, cents in totals]
 

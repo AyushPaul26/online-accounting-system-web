@@ -85,7 +85,7 @@ def export_invoices_csv():
     writer = csv.writer(output, delimiter=";")
     writer.writerow([
         "Fatura No", "Müşteri", "Düzenleme Tarihi", "Vade Tarihi",
-        "Durum", "Toplam Tutar (TL)", "Tahsil Edilen (TL)", "Kalan Bakiye (TL)"
+        "Durum", "Toplam Tutar (TL)", "Tahsil Edilen (TL)", "İade Edilen (TL)", "Kalan Bakiye (TL)"
     ])
 
     status_labels = {
@@ -99,12 +99,13 @@ def export_invoices_csv():
         rem_cents = max(0, r["total_cents"] - r["paid_cents"])
         total_tl = f"{r['total_cents'] / 100:.2f}".replace(".", ",")
         paid_tl = f"{r['paid_cents'] / 100:.2f}".replace(".", ",")
+        refunded_tl = f"{r['refunded_cents'] / 100:.2f}".replace(".", ",")
         rem_tl = f"{rem_cents / 100:.2f}".replace(".", ",")
         st = status_labels.get(r["status"], r["status"])
 
         writer.writerow([
             csv_text(r["invoice_number"]), csv_text(r["customer_name"]), r["issue_date"], r["due_date"],
-            st, total_tl, paid_tl, rem_tl
+            st, total_tl, paid_tl, refunded_tl, rem_tl
         ])
 
     csv_data = "\ufeff" + output.getvalue()

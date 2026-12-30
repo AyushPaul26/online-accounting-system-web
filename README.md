@@ -15,9 +15,10 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - İşletmenin ve müşterilerin adres, vergi dairesi ve vergi/T.C. kimlik numarası; her fatura ve PDF'i, kesildiği günkü bilgileri saklar.
 - Fatura (`invoices`) ve satır kalemleri (`invoice_items`) oluşturma, vade ve durum (`unpaid`, `partially_paid`, `paid`, `cancelled`) takibi.
 - İşletme ve yıl bazında kesintisiz artan fatura numarası (`FTR-2026-001`); ön ek İşletme Ayarları sayfasından değiştirilir.
-- Fatura detay penceresinden fatura düzenleme, iptal etme, silme ve PDF indirme (tahsilat girilmiş faturalar düzenlenemez, iptal edilemez ve silinemez).
+- Fatura detay penceresinden fatura düzenleme, iptal etme, silme ve PDF indirme (tahsilat girilmiş faturalar düzenlenemez ve silinemez).
 - Gelir-gider ve fatura listelerinin başlığındaki **CSV indir** düğmeleri (gelir-gider dışa aktarımı seçili tür ve ay filtresini uygular).
 - Fatura tahsilatı (`invoice_payments`) girildiğinde otomatik olarak gelir (`income`) hareketi oluşturma.
+- Tahsilatın tamamını veya bir kısmını iade etme (`invoice_refunds`); iade "İadeler" kategorisinde gider olur. Tahsilatı olan fatura, tutar onaylanınca iade edilerek iptal edilir.
 - **Chart.js** grafikleri (sütun, çizgi, halka) için 12 aylık gelir/gider/kâr-zarar serisi ve kategori bazlı gider dağılımı analitik API'si. Grafikler açık/koyu temaya göre yeniden renklenir.
 - Gelir-gider ve fatura listelerini Microsoft Excel uyumlu CSV (UTF-8 BOM) ve A4 PDF formatında dışa aktarma.
 - Sunum ve geliştirme için tek komutla demo hesabı ve 12 aylık zengin demo verisi yükleme (`database/seed_demo.py`).
@@ -228,10 +229,12 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `GET` | `/api/invoices/<id>` | Fatura detayını, kalemlerini, orana göre KDV dökümünü (`vat_breakdown`), tahsilatlarını ve saklanan işletme/müşteri bilgilerini döner |
 | `POST` | `/api/invoices` | Fatura ve satır kalemlerini oluşturur; her kalemde `vat_rate` (0, 1, 10 veya 20) zorunludur, miktar `quantity_milli` (1500 = 1,5) ve `unit` ile verilir |
 | `PUT` | `/api/invoices/<id>` | Fatura ve kalemlerini günceller |
-| `POST` | `/api/invoices/<id>/cancel` | Faturayı iptal durumuna alır |
+| `POST` | `/api/invoices/<id>/cancel` | Faturayı iptal eder; tahsilat varsa onaylanan tutarı (`refund_cents`) iade eder |
 | `DELETE` | `/api/invoices/<id>` | Tahsilatsız faturayı siler |
 | `POST` | `/api/invoices/<id>/payments` | Faturaya tahsilat ekler ve seçilen kategoride (`category_id`, isteğe bağlı) otomatik gelir kaydı oluşturur |
 | `DELETE` | `/api/invoices/<id>/payments/<payment_id>` | Tahsilatı, oluşturduğu gelir kaydını ve fatura durumunu geri alır |
+| `POST` | `/api/invoices/<id>/refunds` | Tahsilatın bir kısmını veya tamamını iade eder ve gider kaydı açar |
+| `DELETE` | `/api/invoices/<id>/refunds/<refund_id>` | İadeyi ve gider kaydını siler |
 | `GET` | `/api/dashboard/summary` | Chart.js grafikleri ve özet kartları için analitik veri döner |
 | `GET` | `/api/reports/transactions/export` | İşlemleri, listeyle aynı filtreleri uygulayarak Excel uyumlu CSV olarak indirir |
 | `GET` | `/api/reports/invoices/export` | Faturaları, listeyle aynı filtreleri uygulayarak Excel uyumlu CSV olarak indirir |
