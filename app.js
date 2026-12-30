@@ -344,7 +344,7 @@ $("invoice-payment-form").addEventListener("submit",async event=>{
  if(!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>activePaymentInvoice.remaining_cents){$("invoice-payment-error").textContent=`Tahsilat tutarı kalan bakiyeyi (${currency(activePaymentInvoice.remaining_cents)}) aşamaz.`;return;}
  if(!validDate(paymentDate)||paymentDate>today()){$("invoice-payment-error").textContent="Geçerli bir tahsilat tarihi girin; ileri tarih seçilemez.";return;}
  const button=$("invoice-payment-save");button.disabled=true;button.textContent="Kaydediliyor…";
- try{const result=await api(`/api/invoices/${activePaymentInvoice.id}/payments`,{method:"POST",body:JSON.stringify({amount_cents:amountCents,payment_date:paymentDate})});const invoiceId=activePaymentInvoice.id;$("invoice-payment-dialog").close();notify(result.message||"Tahsilat kaydedildi.");await loadInvoices();if(currentRoute==="dashboard")loadDashboard();openInvoiceDetail(invoiceId);}
+ try{const result=await api(`/api/invoices/${activePaymentInvoice.id}/payments`,{method:"POST",body:JSON.stringify({amount_cents:amountCents,payment_date:paymentDate})});const invoiceId=activePaymentInvoice.id;$("invoice-payment-dialog").close();notify(result.message||"Tahsilat kaydedildi.");await loadInvoices();if(currentRoute==="dashboard")loadDashboard();if(currentRoute==="transactions")refreshRecords();openInvoiceDetail(invoiceId);}
  catch(error){$("invoice-payment-error").textContent=error.message;}
  finally{button.disabled=false;button.textContent="Tahsilatı kaydet";}
 });
@@ -521,6 +521,7 @@ async function deleteInvoicePayment(invoice,payment){
   notify(result.message||"Tahsilat silindi.");
   await loadInvoices();
   if(currentRoute==="dashboard")loadDashboard();
+  if(currentRoute==="transactions")refreshRecords();
   openInvoiceDetail(invoice.id);
  }catch(error){notify(error.message);}
 }

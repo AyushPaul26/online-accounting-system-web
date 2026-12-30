@@ -53,5 +53,16 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertTrue((ROOT / "vendor" / "LICENSE-chartjs.md").is_file())
 
 
+    def test_payment_changes_refresh_the_transactions_list(self):
+        refresh = 'if(currentRoute==="transactions")refreshRecords();'
+        add_flow = APP_JS[APP_JS.index('$("invoice-payment-form").addEventListener("submit"'):]
+        add_flow = add_flow[:add_flow.index("\n});")]
+        delete_flow = APP_JS[APP_JS.index("async function deleteInvoicePayment("):]
+        delete_flow = delete_flow[:delete_flow.index("\n}")]
+        for label, source in (("ekleme", add_flow), ("silme", delete_flow)):
+            with self.subTest(label):
+                self.assertIn(refresh, source)
+
+
 if __name__ == "__main__":
     unittest.main()
