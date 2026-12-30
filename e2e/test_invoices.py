@@ -37,18 +37,17 @@ class InvoiceTests(BrowserTestCase):
         form = self.page.locator("#invoice-form")
         expect(form.get_by_label("Düzenleme tarihi")).to_have_value(TODAY)
         form.get_by_label("Müşteri *").select_option(label="Işık Ltd.")
-        form.get_by_label("Fatura numarası").fill("FTR-E2E")
         form.get_by_label("Açıklama").fill("Danışmanlık")
         form.get_by_label("Miktar").fill("2")
         form.get_by_label("Birim fiyat (TL)").fill("500")
         form.get_by_label("KDV oranı").select_option("20")
         expect(form.locator(".invoice-grand-total strong")).to_have_text("₺1.200,00")
         form.get_by_role("button", name="Faturayı kaydet").click()
-        self.expect_toast("Fatura oluşturuldu.")
-        expect(self.page.locator("#invoice-detail-title")).to_have_text("FTR-E2E")
+        self.expect_toast("FTR-2026-001 numaralı fatura oluşturuldu.")
+        expect(self.page.locator("#invoice-detail-title")).to_have_text("FTR-2026-001")
 
         self.page.reload()
-        row = self.row("invoices", "FTR-E2E")
+        row = self.row("invoices", "FTR-2026-001")
         expect(row).to_contain_text("Işık Ltd.")
         expect(row).to_contain_text("₺1.200,00")
         expect(row).to_contain_text("Ödenmedi")
@@ -67,7 +66,6 @@ class LineVatTests(BrowserTestCase):
         self.open_page("invoices")
         self.page.get_by_role("button", name="Yeni fatura").click()
         self.form.get_by_label("Müşteri *").select_option(label="Işık Ltd.")
-        self.form.get_by_label("Fatura numarası").fill("FTR-1")
 
     def item(self, number):
         return self.form.get_by_role("group", name=f"{number}. kalem", exact=True)
@@ -95,7 +93,7 @@ class LineVatTests(BrowserTestCase):
         expect(box.locator("div > strong")).to_have_text([amount for _, amount in lines])
 
     def expect_detail(self, rates, *lines):
-        expect(self.detail.locator("#invoice-detail-title")).to_have_text("FTR-1")
+        expect(self.detail.locator("#invoice-detail-title")).to_have_text("FTR-2026-001")
         table = self.detail.locator(".invoice-detail-table-wrap")
         expect(table.get_by_role("columnheader", name="KDV", exact=True)).to_have_count(1)
         expect(table.locator("tbody td:nth-child(4)")).to_have_text([f"%{rate}" for rate in rates])
@@ -116,7 +114,7 @@ class LineVatTests(BrowserTestCase):
         lines = (("Ara toplam", "₺0,65"), ("KDV (%1)", "₺0,01"), ("KDV (%10)", "₺0,02"), ("Genel toplam", "₺0,68"))
         self.expect_totals(*lines)
         self.form.get_by_role("button", name="Faturayı kaydet").click()
-        self.expect_toast("Fatura oluşturuldu.")
+        self.expect_toast("FTR-2026-001 numaralı fatura oluşturuldu.")
         self.expect_detail((10, 10, 1, 10), *lines)
         saved = self.saved_invoice()
         self.assertEqual((saved["subtotal_cents"], saved["vat_cents"], saved["total_cents"]), (65, 3, 68))
@@ -140,14 +138,14 @@ class LineVatTests(BrowserTestCase):
         self.form.get_by_role("button", name="Faturayı kaydet").click()
         self.expect_detail((0, 20, 10), *lines)
         self.detail.get_by_role("button", name="Kapat").click()
-        expect(self.row("invoices", "FTR-1")).to_contain_text("₺670,00")
+        expect(self.row("invoices", "FTR-2026-001")).to_contain_text("₺670,00")
 
     def test_editing_keeps_the_saved_rates(self):
         self.add_invoice(self.customer, items=[
             {"description": f"Kalem {rate}", "quantity_milli": 1000, "unit_amount_cents": 10_000, "vat_rate": rate}
             for rate in (20, 0, 1, 10)])
         self.open_page("invoices")
-        self.row_button(self.row("invoices", "FTR-1"), "Detay").click()
+        self.row_button(self.row("invoices", "FTR-2026-001"), "Detay").click()
         self.detail.get_by_role("button", name="Düzenle").click()
         self.expect_rates(20, 0, 1, 10)
         self.expect_totals(("Ara toplam", "₺400,00"), ("KDV (%1)", "₺1,00"), ("KDV (%10)", "₺10,00"),
@@ -178,7 +176,7 @@ class LineVatTests(BrowserTestCase):
         lines = (("Ara toplam", "₺155,00"), ("Genel toplam", "₺155,00"))
         self.expect_totals(*lines)
         self.form.get_by_role("button", name="Faturayı kaydet").click()
-        self.expect_toast("Fatura oluşturuldu.")
+        self.expect_toast("FTR-2026-001 numaralı fatura oluşturuldu.")
         self.expect_detail((0, 0), *lines)
         quantities = self.detail.locator(".invoice-detail-table-wrap tbody td:nth-child(2)")
         expect(quantities).to_have_text(["1,5 saat", "1,5 adet"])
@@ -192,7 +190,7 @@ class LineVatTests(BrowserTestCase):
             {"description": "Danışmanlık", "quantity_milli": 99_999_999, "unit": "paket", "unit_amount_cents": 900, "vat_rate": 10},
             {"description": "Eğitim", "quantity_milli": 1000, "unit_amount_cents": 1_000_000, "vat_rate": 1}])
         self.open_page("invoices")
-        self.row_button(self.row("invoices", "FTR-1"), "Detay").click()
+        self.row_button(self.row("invoices", "FTR-2026-001"), "Detay").click()
         self.expect_fits("#invoice-detail-dialog")
         self.detail.get_by_role("button", name="Düzenle").click()
         self.expect_fits("#invoice-dialog")
@@ -286,17 +284,16 @@ class InvoiceFilterTests(BrowserTestCase):
     def test_new_invoice_outside_the_filter_is_not_listed(self):
         self.invoice_filter("Müşteri").select_option(label="Işık Ltd.")
         self.expect_invoices("FTR-203", "FTR-101")
-        for number, customer in (("FTR-301", "Demir A.Ş."), ("FTR-302", "Işık Ltd.")):
+        for number, customer in (("FTR-2026-004", "Demir A.Ş."), ("FTR-2026-005", "Işık Ltd.")):
             self.page.get_by_role("button", name="Yeni fatura").click()
             form = self.page.locator("#invoice-form")
             form.get_by_label("Müşteri *").select_option(label=customer)
-            form.get_by_label("Fatura numarası").fill(number)
             form.get_by_label("Açıklama").fill("Danışmanlık")
             form.get_by_label("Birim fiyat (TL)").fill("500")
             form.get_by_role("button", name="Faturayı kaydet").click()
             expect(self.page.locator("#invoice-detail-title")).to_have_text(number)
             self.page.locator("#invoice-detail-close").click()
-        self.expect_invoices("FTR-302", "FTR-203", "FTR-101")
+        self.expect_invoices("FTR-2026-005", "FTR-203", "FTR-101")
 
     def test_due_date_range_includes_both_ends(self):
         self.invoice_filter("Vade başlangıcı").fill("2026-04-10")
@@ -382,12 +379,12 @@ class PaymentTests(BrowserTestCase):
     def setUp(self):
         super().setUp()
         self.register()
-        self.add_invoice(self.add_customer(), "FTR-1")  # 1.000 TL + %20 KDV
+        self.add_invoice(self.add_customer())  # 1.000 TL + %20 KDV
         self.detail = self.page.locator("#invoice-detail-dialog")
 
     def add_payment(self, amount):
         self.open_page("invoices")
-        self.row_button(self.row("invoices", "FTR-1"), "Tahsilat Ekle").click()
+        self.row_button(self.row("invoices", "FTR-2026-001"), "Tahsilat Ekle").click()
         form = self.page.locator("#invoice-payment-form")
         expect(form.get_by_label("Tahsilat tarihi")).to_have_value(TODAY)
         form.get_by_label("Tahsilat tutarı").fill(amount)
@@ -398,17 +395,17 @@ class PaymentTests(BrowserTestCase):
         self.add_payment("450")
         expect(self.detail).to_contain_text("Kısmi ödendi")
         self.detail.get_by_role("button", name="Kapat").click()
-        expect(self.row("invoices", "FTR-1")).to_contain_text("₺750,00")
+        expect(self.row("invoices", "FTR-2026-001")).to_contain_text("₺750,00")
 
         self.open_page("transactions")
-        income = self.row("transactions", "FTR-1")
+        income = self.row("transactions", "FTR-2026-001")
         expect(income).to_contain_text("+₺450,00")
         expect(self.row_button(income, "Sil")).to_have_count(0)  # yalnızca faturadan yönetilir
 
         self.add_payment("750")
         expect(self.detail.locator(".invoice-detail-meta")).to_contain_text("Ödendi")
         self.detail.get_by_role("button", name="Kapat").click()
-        expect(self.row_button(self.row("invoices", "FTR-1"), "Tahsilat Ekle")).to_have_count(0)
+        expect(self.row_button(self.row("invoices", "FTR-2026-001"), "Tahsilat Ekle")).to_have_count(0)
 
     def test_deleting_a_payment_removes_its_income_record(self):
         self.add_transaction("Kalacak")
@@ -419,12 +416,12 @@ class PaymentTests(BrowserTestCase):
         expect(self.detail).to_contain_text("Bu faturaya henüz tahsilat girilmedi.")
         expect(self.detail.locator(".invoice-detail-meta")).to_contain_text("Ödenmedi")
         self.detail.get_by_role("button", name="Kapat").click()
-        expect(self.row("invoices", "FTR-1")).to_contain_text("Ödenmedi")
+        expect(self.row("invoices", "FTR-2026-001")).to_contain_text("Ödenmedi")
 
         self.open_page("transactions")
         self.page.reload()
         expect(self.row("transactions", "Kalacak")).to_have_count(1)  # liste sunucudan geldi
-        expect(self.row("transactions", "FTR-1")).to_have_count(0)
+        expect(self.row("transactions", "FTR-2026-001")).to_have_count(0)
 
 
 if __name__ == "__main__":

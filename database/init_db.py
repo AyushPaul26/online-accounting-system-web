@@ -54,6 +54,8 @@ def check_password(password_hash: str, password: str) -> bool:
         return False
 
 
+# En çok altı hane: daha uzun sayı sıra değil, telefon veya tarih gibi başka bir bilgidir.
+_SEQUENCE_NUMBER = re.compile(r"-([0-9]{4})-([0-9]{1,6})\Z")
 _LEGACY_VAT_ITEM = re.compile(r"^KDV \(%(1|10|20)\)$")
 
 
@@ -170,11 +172,47 @@ def _scale_quantities(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE invoice_items DROP COLUMN quantity")
 
 
+def count_used_numbers(connection: sqlite3.Connection) -> None:
+    """Continue every sequence after the invoice numbers that end like ``-2026-012``, whatever their prefix."""
+    last_numbers: dict[tuple[int, int], int] = {}
+    for business_id, number in connection.execute("SELECT business_id, invoice_number FROM invoices"):
+        match = _SEQUENCE_NUMBER.search(number)
+        if match and int(match[2]):
+            key = business_id, int(match[1])
+            last_numbers[key] = max(last_numbers.get(key, 0), int(match[2]))
+    connection.executemany(
+        "INSERT INTO invoice_counters (business_id, year, last_number) VALUES (?, ?, ?) "
+        "ON CONFLICT (business_id, year) DO UPDATE SET last_number = max(last_number, excluded.last_number)",
+        [(*key, last) for key, last in last_numbers.items()],
+    )
+
+
+def _add_invoice_counters(connection: sqlite3.Connection) -> None:
+    """Add the prefix of the business and the last used invoice number of every year."""
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(businesses)")}
+    if not columns or "invoice_prefix" in columns:
+        return
+    connection.execute("ALTER TABLE businesses ADD COLUMN invoice_prefix TEXT NOT NULL DEFAULT 'FTR'")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS invoice_counters (
+            business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+            year INTEGER NOT NULL,
+            last_number INTEGER NOT NULL CHECK (last_number > 0),
+            PRIMARY KEY (business_id, year)
+        )
+    """)
+    if connection.execute("PRAGMA table_info(invoices)").fetchone():
+        count_used_numbers(connection)
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
 
     Everything happens in one transaction that the caller commits; after an
     error or a crash the file is as it was before.
+
+    v9: ``businesses.invoice_prefix`` and ``invoice_counters``. Old invoices keep
+    their numbers; new ones continue after them.
 
     v8: ``invoice_items.quantity_milli`` (thousandths) replaces ``quantity``, and
     ``unit`` is added. Old lines become "adet"; no amount changes.
@@ -206,6 +244,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
         _add_billing_details(connection)
         _move_vat_rates_to_items(connection)
         _scale_quantities(connection)  # önceki adımlar eski quantity sütununu okur
+        _add_invoice_counters(connection)
     except BaseException:
         if owns_transaction:
             connection.rollback()

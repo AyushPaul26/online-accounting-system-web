@@ -66,6 +66,12 @@ class SeedDemoTestCase(unittest.TestCase):
             self.assertEqual(invoice["status"], expected, invoice["invoice_number"])
             self.assertLessEqual(invoice["paid_cents"], invoice["total_cents"])
 
+        # Yeni fatura örnek numaralardan sonra gelir (#62)
+        invoice = {**details[0], "items": [{"description": "Hizmet", "unit_amount_cents": 100, "vat_rate": 0}]}
+        res = self.client.post("/api/invoices", json={
+            key: invoice[key] for key in ("customer_id", "issue_date", "due_date", "items")})
+        self.assertEqual(res.get_json()["invoice_number"], f"FTR-{invoice['issue_date'][:4]}-007")
+
 
 class SeedSafetyTests(unittest.TestCase):
     """Demo scripti mevcut kayıtları habersiz veya yedeksiz silmemeli (#45)."""

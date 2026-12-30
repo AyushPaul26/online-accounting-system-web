@@ -98,15 +98,15 @@ class ConcurrentWriteTests(DatabaseCase):
         sign_in(client, self.biz_id)
         return client
 
-    def invoice_payload(self, number="FTR-1", cents=10000):
+    def invoice_payload(self, cents=10000):
         return {
-            "customer_id": self.customer_id, "invoice_number": number,
+            "customer_id": self.customer_id,
             "issue_date": "2026-11-01", "due_date": "2026-11-30",
             "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": cents, "vat_rate": 0}],
         }
 
-    def make_invoice(self, number="FTR-1"):
-        res = self.client().post("/api/invoices", json=self.invoice_payload(number))
+    def make_invoice(self):
+        res = self.client().post("/api/invoices", json=self.invoice_payload())
         self.assertEqual(res.status_code, 201)
         return res.get_json()["id"]
 
@@ -173,7 +173,7 @@ class ConcurrentWriteTests(DatabaseCase):
     def test_parallel_payments_never_exceed_invoice_total(self):
         workers = 6
         for round_no in range(5):
-            invoice_id = self.make_invoice(f"FTR-{round_no}")
+            invoice_id = self.make_invoice()
             barrier = threading.Barrier(workers)
             statuses = []
 
@@ -279,38 +279,19 @@ class ConcurrentWriteTests(DatabaseCase):
         self.assertIn("Tutar", res.get_json()["error"])
         self.assertEqual(self.query("SELECT COUNT(*) FROM transactions")[0][0], 0)
 
-    def test_parallel_invoices_with_the_same_number_get_a_clear_conflict(self):
-        for round_no in range(5):
-            number = f"FTR-{round_no}"
+    def test_parallel_invoices_get_consecutive_numbers(self):
+        for _ in range(5):
             responses = self.send_together(
-                [lambda client: client.post("/api/invoices", json=self.invoice_payload(number))] * 6)
-            self.assertEqual(sorted(res.status_code for res in responses), [201] + [409] * 5)
-            for res in responses:
-                if res.status_code == 409:
-                    self.assertEqual(res.get_json()["error"], f"'{number}' numaralı fatura zaten mevcut.")
-            count = self.query("SELECT COUNT(*) FROM invoices WHERE invoice_number = ?", number)
-            self.assertEqual(count, [(1,)])
+                [lambda client: client.post("/api/invoices", json=self.invoice_payload())] * 6)
+            self.assertEqual([res.status_code for res in responses], [201] * 6)
+        numbers = self.query("SELECT invoice_number FROM invoices ORDER BY id")
+        self.assertEqual(numbers, [(f"FTR-2026-{number:03}",) for number in range(1, 31)])
 
-    def test_invoice_is_rejected_when_the_same_number_arrives_first(self):
+    def test_invoice_gets_the_next_number_when_another_arrives_first(self):
         res = self.send_during_write(
-            "INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status) "
-            "VALUES (?, ?, 'FTR-1', '2026-11-01', '2026-11-30', 'unpaid')", (self.biz_id, self.customer_id),
-            lambda client: client.post("/api/invoices", json=self.invoice_payload("FTR-1")))
-        self.assertEqual(res.status_code, 409)
-        self.assertEqual(res.get_json()["error"], "'FTR-1' numaralı fatura zaten mevcut.")
-
-    def test_parallel_renames_to_the_same_number_get_a_clear_conflict(self):
-        invoice_ids = [self.make_invoice(f"FTR-{index}") for index in range(6)]
-        for round_no in range(5):
-            number = f"YENI-{round_no}"
-            responses = self.send_together([
-                lambda client, invoice_id=invoice_id: client.put(
-                    f"/api/invoices/{invoice_id}", json=self.invoice_payload(number))
-                for invoice_id in invoice_ids])
-            self.assertEqual(sorted(res.status_code for res in responses), [200] + [409] * 5)
-            for res in responses:
-                if res.status_code == 409:
-                    self.assertEqual(res.get_json()["error"], f"'{number}' numaralı başka bir fatura mevcut.")
+            "INSERT INTO invoice_counters (business_id, year, last_number) VALUES (?, 2026, 1)", (self.biz_id,),
+            lambda client: client.post("/api/invoices", json=self.invoice_payload()))
+        self.assertEqual((res.status_code, res.get_json()["invoice_number"]), (201, "FTR-2026-002"))
 
     def test_lock_timeout_returns_clear_json_error(self):
         invoice_id = self.make_invoice()

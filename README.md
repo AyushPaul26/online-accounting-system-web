@@ -14,6 +14,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Müşteri (`customers`) ekleme, arama, düzenleme ve silme.
 - İşletmenin ve müşterilerin adres, vergi dairesi ve vergi/T.C. kimlik numarası; her fatura ve PDF'i, kesildiği günkü bilgileri saklar.
 - Fatura (`invoices`) ve satır kalemleri (`invoice_items`) oluşturma, vade ve durum (`unpaid`, `partially_paid`, `paid`, `cancelled`) takibi.
+- İşletme ve yıl bazında kesintisiz artan fatura numarası (`FTR-2026-001`); ön ek İşletme Ayarları sayfasından değiştirilir.
 - Fatura detay penceresinden fatura düzenleme, iptal etme, silme ve PDF indirme (tahsilat girilmiş faturalar düzenlenemez, iptal edilemez ve silinemez).
 - Gelir-gider ve fatura listelerinin başlığındaki **CSV indir** düğmeleri (gelir-gider dışa aktarımı seçili tür ve ay filtresini uygular).
 - Fatura tahsilatı (`invoice_payments`) girildiğinde otomatik olarak gelir (`income`) hareketi oluşturma.
@@ -79,6 +80,8 @@ Açılışta `hesap.db` otomatik olarak güncellenir (`database/init_db.py` içi
 KDV oranı artık fatura yerine kaleme aittir (`invoice_items.vat_rate`). Faturanın eski oranı bütün kalemlerine kopyalanır ve `invoices.vat_rate` sütunu kaldırılır; mevcut faturaların tutarları ve durumları değişmez. Güncelleme tek işlemde yapılır: yarıda kesilirse dosya eski halinde kalır ve sonraki açılışta yeniden denenir. Güncellenen dosyayı uygulamanın eski bir sürümüyle açmayın; eski sürüm kalemlerin oranını görmez ve faturaları KDV'siz gösterir.
 
 Kalem miktarı binde bir ölçeğinde tam sayı olarak saklanır (`invoice_items.quantity_milli`, 1500 = 1,5) ve her kalemin birimi vardır (`unit`). Eski kalemlerin miktarı aynı kalır, birimi "adet" olur; fatura tutarları değişmez.
+
+Yeni faturaların numarasını sunucu verir (`FTR-2026-001`). Eski faturaların numarası değişmez; `-2026-012` gibi biten eski numaralar o yılın sırasına sayılır ve yeni numaralar onlardan sonra gelir.
 
 Adres ve vergi bilgisi alanları eski veritabanlarına boş olarak eklenir. Bu sürümden önce kesilmiş faturalar, düzenlenmedikçe işletmenin ve müşterinin güncel bilgilerini gösterir.
 
@@ -205,7 +208,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `POST` | `/api/auth/recovery-code` | Mevcut şifreyle yeni kurtarma kodu oluşturur |
 | `POST` | `/api/auth/recover` | Kurtarma koduyla yeni şifre belirler ve oturum açar |
 | `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı, işletme adını ve kurtarma kodu olup olmadığını döner |
-| `GET` | `/api/business` | İşletmenin faturalarda görünen adını, adresini ve vergi bilgilerini döner |
+| `GET` | `/api/business` | İşletmenin faturalarda görünen adını, adresini, vergi bilgilerini ve fatura numarası ön ekini döner |
 | `PUT` | `/api/business` | İşletme bilgilerini günceller |
 | `GET` | `/api/transactions` | İşlemleri listeler; arama (`?q=`), tür (`type`), kategori (`category_id`) ve aya (`month`) göre filtreler, sayfalanabilir (`limit`, `page`) |
 | `POST` | `/api/transactions` | Gelir veya gider kaydı ekler |

@@ -27,14 +27,14 @@ class QuantityTests(LineVatCase):
                  (100, 1235, 124), (99_999_999, 1, 100_000), (100, 1000, 100))
         for number, (cents, milli, total) in enumerate(cases):
             with self.subTest(cents=cents, milli=milli):
-                invoice = self.create(line(cents, milli), number=str(number))
+                invoice = self.create(line(cents, milli))
                 self.assertEqual(invoice["items"][0]["total_cents"], total)
                 self.assert_amounts(invoice, total, 0)
 
     def test_each_line_is_rounded_before_the_sum(self):
         # Ayrı ayrı 0,5 → 1 + 1; önce toplansaydı 1 olurdu. KDV yuvarlanmış tutarların toplamından hesaplanır.
         self.assert_amounts(self.create(line(1, 500), line(1, 500)), 2, 0)
-        invoice = self.create(line(333, 1500, 20), line(333, 1500, 20), number="FTR-2")  # 500 + 500, 499,5 + 499,5 değil
+        invoice = self.create(line(333, 1500, 20), line(333, 1500, 20))  # 500 + 500, 499,5 + 499,5 değil
         self.assert_amounts(invoice, 1000, 200)
 
     def test_random_lines_add_up_everywhere(self):
@@ -42,7 +42,7 @@ class QuantityTests(LineVatCase):
         for number in range(30):
             items = [line(generator.randint(1000, 10**6), generator.randint(1, 50_000), generator.choice((0, 1, 10, 20)))
                      for _ in range(generator.randint(1, 5))]
-            invoice = self.create(*items, number=f"R-{number}")
+            invoice = self.create(*items)
             totals = [(item["quantity_milli"] * item["unit_amount_cents"] * 2 + 1000) // 2000 for item in items]
             self.assertEqual([item["total_cents"] for item in invoice["items"]], totals)
             self.assertEqual(invoice["subtotal_cents"], sum(totals))
@@ -54,7 +54,7 @@ class QuantityTests(LineVatCase):
     def test_every_unit_and_the_defaults(self):
         for unit in UNITS:
             with self.subTest(unit):
-                self.assertEqual(self.create(line(100, 1000, unit=unit), number=unit)["items"][0]["unit"], unit)
+                self.assertEqual(self.create(line(100, 1000, unit=unit))["items"][0]["unit"], unit)
         item = self.create({"description": "Hizmet", "unit_amount_cents": 100, "vat_rate": 0})["items"][0]
         self.assertEqual((item["quantity_milli"], item["unit"]), (1000, "adet"))
 
@@ -68,13 +68,13 @@ class QuantityTests(LineVatCase):
     def test_largest_quantity(self):
         self.assert_amounts(self.create(line(1000, 100_000_000)), 100_000_000, 0)
         self.assertIn("üst sınırı", self.error(self.client.post(
-            "/api/invoices", json=self.body([line(99_999_999_999, 100_000_000)], "X"))))
+            "/api/invoices", json=self.body([line(99_999_999_999, 100_000_000)]))))
 
 
 class ValidationTests(LineVatCase):
     def assert_rejected(self, item, *parts):
         for method, url in (("POST", "/api/invoices"), ("PUT", f"/api/invoices/{self.invoice['id']}")):
-            message = self.error(self.client.open(url, method=method, json=self.body([line(100, 1000), item], "X")))
+            message = self.error(self.client.open(url, method=method, json=self.body([line(100, 1000), item])))
             for part in parts:
                 self.assertIn(part, message)
         self.assertEqual(self.ok(self.client.get(f"/api/invoices/{self.invoice['id']}")), self.invoice)

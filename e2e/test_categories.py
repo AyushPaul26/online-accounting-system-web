@@ -217,11 +217,11 @@ class CategorySelectTests(CategoryTestCase):
         expect(self.page.locator("#transaction-dialog")).to_be_hidden()
 
     def test_payment_is_written_to_the_chosen_category(self):
-        self.add_invoice(self.add_customer(), "FTR-1")
+        self.add_invoice(self.add_customer())
         self.open_page("invoices")
         payment = self.page.locator("#invoice-payment-form")
         category = payment.get_by_label("Gelir kategorisi")
-        self.row_button(self.row("invoices", "FTR-1"), "Tahsilat Ekle").click()
+        self.row_button(self.row("invoices", "FTR-2026-001"), "Tahsilat Ekle").click()
         expect(category.locator("option:checked")).to_have_text(INCOME_CATEGORY)
         expect(category.locator("option")).to_have_text([INCOME_CATEGORY, OTHER_INCOME_CATEGORY, "Diğer gelirler"])
         category.select_option(label=OTHER_INCOME_CATEGORY)
@@ -229,11 +229,11 @@ class CategorySelectTests(CategoryTestCase):
         payment.get_by_role("button", name="Tahsilatı kaydet").click()
         self.page.locator("#invoice-detail-close").click()
         self.context.request.put(f"/api/categories/{self.category(INCOME_CATEGORY)['id']}", data={"name": "Danışmanlık"})
-        self.row_button(self.row("invoices", "FTR-1"), "Tahsilat Ekle").click()
+        self.row_button(self.row("invoices", "FTR-2026-001"), "Tahsilat Ekle").click()
         expect(category.locator("option:checked")).to_have_text("Danışmanlık")  # "Hizmet geliri" yoksa ilk gelir kategorisi
         self.open_page("transactions")
         self.page.reload()
-        expect(self.row("transactions", "FTR-1")).to_contain_text(OTHER_INCOME_CATEGORY)
+        expect(self.row("transactions", "FTR-2026-001")).to_contain_text(OTHER_INCOME_CATEGORY)
 
 
 class ManyCategoriesTests(CategoryTestCase):

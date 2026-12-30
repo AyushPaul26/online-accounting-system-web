@@ -57,11 +57,10 @@ class BaseCase(unittest.TestCase):
     def login(client, business_id, username):
         sign_in(client, business_id)
 
-    def make_invoice(self, number="FTR-1", unit=10000, qty=2, vat_rate=0, issue=None, due=None):
+    def make_invoice(self, unit=10000, qty=2, vat_rate=0, issue=None, due=None):
         today = server.today_local()
         payload = {
             "customer_id": self.customer_id,
-            "invoice_number": number,
             "issue_date": (issue or today).isoformat(),
             "due_date": (due or today + timedelta(days=30)).isoformat(),
             "items": [{"description": "Hizmet", "quantity_milli": qty * 1000, "unit_amount_cents": unit, "vat_rate": vat_rate}],
@@ -92,7 +91,7 @@ class VatTests(BaseCase):
 
     def test_invalid_vat_rates_are_rejected(self):
         for bad in (18, -1, 5, "20", 20.0, True):
-            res = self.make_invoice(number=f"X-{bad}", vat_rate=bad)
+            res = self.make_invoice(vat_rate=bad)
             self.assertEqual(res.status_code, 400, f"vat_rate={bad!r}")
 
     def test_payments_are_limited_by_total_including_vat(self):
@@ -107,7 +106,7 @@ class VatTests(BaseCase):
     def test_update_can_change_vat_and_detail_exposes_it(self):
         invoice = self.make_invoice(unit=10000, qty=1, vat_rate=10).get_json()
         payload = {
-            "customer_id": self.customer_id, "invoice_number": "FTR-1",
+            "customer_id": self.customer_id,
             "issue_date": invoice["issue_date"], "due_date": invoice["due_date"],
             "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 20}],
         }
@@ -279,22 +278,22 @@ class OverdueFilterTests(BaseCase):
         super().setUp()
         today = server.today_local()
         past, future = today - timedelta(days=10), today + timedelta(days=10)
-        self.overdue = self.make_invoice("OD-1", issue=past - timedelta(days=30), due=past).get_json()
-        self.current = self.make_invoice("OK-1", due=future).get_json()
-        paid_late = self.make_invoice("PD-1", unit=1000, qty=1, issue=past - timedelta(days=30), due=past).get_json()
+        self.overdue = self.make_invoice(issue=past - timedelta(days=30), due=past).get_json()
+        self.current = self.make_invoice(due=future).get_json()
+        paid_late = self.make_invoice(unit=1000, qty=1, issue=past - timedelta(days=30), due=past).get_json()
         self.client.post(f"/api/invoices/{paid_late['id']}/payments",
                          json={"amount_cents": 1000, "payment_date": today.isoformat()})
 
     def test_overdue_filter_returns_only_late_unpaid_invoices(self):
         rows = self.client.get("/api/invoices?status=overdue").get_json()
-        self.assertEqual([r["invoice_number"] for r in rows], ["OD-1"])
+        self.assertEqual([r["id"] for r in rows], [self.overdue["id"]])
         self.assertTrue(all(r["is_overdue"] for r in rows))
 
     def test_partially_paid_late_invoice_counts_as_overdue(self):
         self.client.post(f"/api/invoices/{self.overdue['id']}/payments",
                          json={"amount_cents": 100, "payment_date": server.today_local().isoformat()})
         rows = self.client.get("/api/invoices?status=overdue").get_json()
-        self.assertEqual([r["invoice_number"] for r in rows], ["OD-1"])
+        self.assertEqual([r["id"] for r in rows], [self.overdue["id"]])
 
     def test_other_filters_and_validation(self):
         self.assertEqual(len(self.client.get("/api/invoices?status=paid").get_json()), 1)

@@ -11,7 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 import server
-from tests.helpers import sign_in
+from tests.helpers import renumber, sign_in
 from database.init_db import hash_password
 
 
@@ -199,11 +199,12 @@ class CustomerApiTestCase(unittest.TestCase):
         self.login(self.biz1_id)
         for name, number in (("ŞİRİN Ltd", "ŞB-1"), ("Sade", "A_%-2")):
             customer = self.client.post("/api/customers", json={"name": name}).get_json()
-            self.client.post("/api/invoices", json={
-                "customer_id": customer["id"], "invoice_number": number,
+            invoice = self.client.post("/api/invoices", json={
+                "customer_id": customer["id"],
                 "issue_date": "2026-11-01", "due_date": "2026-11-10",
                 "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 0}],
-            })
+            }).get_json()
+            renumber(invoice["id"], number)
         for query, expected in (("şirin", ["ŞB-1"]), ("şb", ["ŞB-1"]), ("%", ["A_%-2"]), ("_", ["A_%-2"])):
             with self.subTest(query):
                 self.assertEqual(self._names("/api/invoices", query, "invoice_number"), expected)

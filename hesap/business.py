@@ -1,5 +1,7 @@
 """Settings of the signed-in user's business."""
 
+import re
+
 from flask import Blueprint, jsonify, request, session
 
 from hesap.billing import has_control_characters, validate_billing_details
@@ -18,12 +20,17 @@ def validate_business(payload):
         raise ValueError("İşletme adı 1–100 karakter arasında olmalıdır.")
     if has_control_characters(name):
         raise ValueError("İşletme adı satır sonu veya kontrol karakteri içeremez.")
-    return name.strip(), *validate_billing_details(payload)
+    prefix = payload.get("invoice_prefix", "")  # önbellekteki eski form göndermez; kayıtlı ön ek kalır
+    if "invoice_prefix" in payload:
+        prefix = prefix.strip(" ") if isinstance(prefix, str) else ""
+        if not re.fullmatch("[A-Za-z0-9ÇĞİÖŞÜçğıöşü]{1,10}", prefix):
+            raise ValueError("Fatura ön eki 1–10 harf veya rakamdan oluşmalıdır.")
+    return name.strip(), *validate_billing_details(payload), prefix
 
 
 def load_business(connection):
     return dict(connection.execute(
-        "SELECT name, address, tax_office, tax_number FROM businesses WHERE id = ?", (session["business_id"],)
+        "SELECT name, address, tax_office, tax_number, invoice_prefix FROM businesses WHERE id = ?", (session["business_id"],)
     ).fetchone())
 
 
@@ -43,6 +50,7 @@ def update_business():
         return jsonify(error=str(error)), 400
     with db() as connection:
         connection.execute(
-            "UPDATE businesses SET name = ?, address = ?, tax_office = ?, tax_number = ? WHERE id = ?",
+            "UPDATE businesses SET name = ?, address = ?, tax_office = ?, tax_number = ?, "
+            "invoice_prefix = COALESCE(NULLIF(?, ''), invoice_prefix) WHERE id = ?",
             (*details, session["business_id"]))
         return jsonify(load_business(connection))

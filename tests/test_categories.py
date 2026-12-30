@@ -84,9 +84,9 @@ class CategoryCase(unittest.TestCase):
         return self.check((client or self.client).post("/api/transactions", json={
             "type": kind, "cents": cents, "date": day, "category": category, "description": "Kayıt"}), 201)
 
-    def add_invoice(self, number="FTR-1", cents=10_000):
+    def add_invoice(self, cents=10_000):
         return self.check(self.client.post("/api/invoices", json={
-            "customer_id": 1, "invoice_number": number, "issue_date": "2026-11-01", "due_date": "2026-11-30",
+            "customer_id": 1, "issue_date": "2026-11-01", "due_date": "2026-11-30",
             "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": cents, "vat_rate": 0}]}), 201)["id"]
 
     def pay(self, invoice_id, client=None, **fields):

@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS businesses (
     address TEXT NOT NULL DEFAULT '',
     tax_office TEXT NOT NULL DEFAULT '',
     tax_number TEXT NOT NULL DEFAULT '', -- 10 hane: vergi no, 11 hane: T.C. kimlik no
+    invoice_prefix TEXT NOT NULL DEFAULT 'FTR', -- fatura numarasının başı: FTR-2026-001
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -81,6 +82,14 @@ CREATE TABLE IF NOT EXISTS invoices (
         REFERENCES customers(id, business_id),
     UNIQUE (business_id, invoice_number),
     UNIQUE (id, business_id)
+);
+
+-- İşletmenin o yıl verdiği son fatura sırası. Fatura silinince azalmaz; numara yeniden kullanılmaz.
+CREATE TABLE IF NOT EXISTS invoice_counters (
+    business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    year INTEGER NOT NULL,
+    last_number INTEGER NOT NULL CHECK (last_number > 0),
+    PRIMARY KEY (business_id, year)
 );
 
 CREATE TABLE IF NOT EXISTS invoice_items (

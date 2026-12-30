@@ -15,7 +15,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from database.init_db import (
     DB_PATH, DEMO_PASSWORD, DEMO_USERNAME, SCHEMA_PATH,
-    check_password, hash_password, migrate_schema, starter_categories,
+    check_password, count_used_numbers, hash_password, migrate_schema, starter_categories,
 )
 from hesap.billing import store_parties
 
@@ -108,6 +108,7 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
             backup_path = backup_database(db_path)
             for table in RECORD_TABLES:
                 connection.execute(f"DELETE FROM {table} WHERE business_id = ?", (business_id,))
+            connection.execute("DELETE FROM invoice_counters WHERE business_id = ?", (business_id,))
 
         # Kategori ID haritasını çıkar
         cat_rows = connection.execute(
@@ -321,6 +322,7 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
                 )
                 pay_count += 1
 
+        count_used_numbers(connection)  # yeni faturalar örnek numaralardan sonra gelsin
         connection.commit()
         return {
             "business_id": business_id,

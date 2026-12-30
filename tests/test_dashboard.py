@@ -97,7 +97,7 @@ class DashboardApiTestCase(unittest.TestCase):
 
         # Vadesi geçmiş fatura: 15.000 TL (Ödenmedi)
         self.client.post("/api/invoices", json={
-            "customer_id": cust_id, "invoice_number": "FTR-GECIKMIS-01",
+            "customer_id": cust_id,
             "issue_date": "2026-09-01", "due_date": "2026-09-30",
             "items": [{"description": "Eski Danışmanlık", "quantity_milli": 1000, "unit_amount_cents": 1500000, "vat_rate": 0}]
         })
@@ -108,7 +108,6 @@ class DashboardApiTestCase(unittest.TestCase):
 
         inv_future_res = self.client.post("/api/invoices", json={
             "customer_id": cust_id,
-            "invoice_number": "FTR-GELECEK-02",
             "issue_date": "2026-11-01",
             "due_date": future_due_date,
             "items": [{"description": "Gelecek Hizmet", "quantity_milli": 1000, "unit_amount_cents": 1000000, "vat_rate": 0}]
@@ -163,7 +162,7 @@ class DashboardApiTestCase(unittest.TestCase):
         pending_list = data["lists"]["pending_invoices"]
         self.assertEqual(len(pending_list), 2)
         # En vadesi geçmiş olan önce gelmeli
-        self.assertEqual(pending_list[0]["invoice_number"], "FTR-GECIKMIS-01")
+        self.assertEqual(pending_list[0]["invoice_number"], "FTR-2026-001")
         self.assertTrue(pending_list[0]["is_overdue"])
 
 

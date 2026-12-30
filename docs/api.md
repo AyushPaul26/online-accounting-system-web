@@ -31,7 +31,13 @@ erDiagram
         TEXT address
         TEXT tax_office
         TEXT tax_number "10 veya 11 hane"
+        TEXT invoice_prefix "FTR"
         TEXT created_at
+    }
+    invoice_counters {
+        INTEGER business_id PK, FK
+        INTEGER year PK
+        INTEGER last_number "o yıl verilen son sıra"
     }
     users {
         INTEGER id PK
@@ -217,7 +223,8 @@ Oturumdaki işletmenin faturalarda görünen bilgilerini döner. Girilmemiş ala
     "name": "Örnek Atölye Ltd.",
     "address": "Deneme Sokak No: 1\nKadıköy / İstanbul",
     "tax_office": "Kadıköy",
-    "tax_number": "1234567890"
+    "tax_number": "1234567890",
+    "invoice_prefix": "FTR"
   }
   ```
 
@@ -225,6 +232,7 @@ Oturumdaki işletmenin faturalarda görünen bilgilerini döner. Girilmemiş ala
 İşletme bilgilerini değiştirir. Gövde ve yanıt (`200 OK`) `GET` ile aynı biçimdedir. Verilmeyen veya `null` olan isteğe bağlı alan boşaltılır. Daha önce kesilmiş faturalardaki [satıcı bilgisi](#faturadaki-taraf-bilgileri) değişmez.
 - `name` zorunludur: 1–100 karakter, tek satır.
 - `address`, `tax_office` ve `tax_number` aşağıdaki kurallara uyar.
+- `invoice_prefix` yeni [fatura numaralarının](#fatura-numarası) başıdır: 1–10 harf veya rakam. Verilmezse kayıtlı ön ek kalır.
 - **Geçersiz İstek (`400 Bad Request`):** Kurallardan birine uyulmazsa hiçbir alan değişmez.
 
 ### Adres ve Vergi Bilgisi Kuralları
@@ -506,6 +514,14 @@ KDV oranı kaleme aittir; bir faturada farklı oranlar bulunabilir. Tutarları s
 
 Tahsilat üst sınırı, fatura durumu ve panodaki bekleyen alacaklar KDV dahil `total_cents` üzerinden hesaplanır.
 
+#### Fatura Numarası
+Numarayı sunucu verir ve sonradan değişmez: `ön ek-yıl-sıra`, ör. `FTR-2026-001`.
+- Sıra her işletmede ve düzenleme tarihinin (`issue_date`) her yılında 1'den başlar, birer birer artar. Aynı anda gelen istekler de farklı ve ardışık numara alır; başarısız istek sırayı ilerletmez.
+- Silinen faturanın numarası yeniden kullanılmaz; silinen fatura bu yüzden sırada boşluk olarak görünür.
+- Ön ek [işletme ayarından](#put-apibusiness) gelir. Değişince sıra baştan başlamaz, eski numaralar değişmez.
+- Fatura düzenlenirken düzenleme yılı değişse de numara aynı kalır.
+- Bu özellikten önce elle yazılmış numaralar korunur. `-2026-012` gibi bitenler o yılın sırasına sayılır ve yeni numaralar onlardan sonra gelir.
+
 #### Faturadaki Taraf Bilgileri
 Her fatura, kesildiği andaki işletme (`seller`) ve müşteri (`customer`) bilgilerini saklar. İşletme veya müşteri sonradan değişse de faturanın bu alanları ve PDF'i aynı kalır; fatura düzenlenirse (`PUT`) bilgiler o anki haliyle yenilenir. Bu özellikten önce kesilmiş ve o zamandan beri düzenlenmemiş faturalarda saklanan bilgi yoktur; onlar güncel bilgileri gösterir. Boş alanlar `""` olur.
 
@@ -517,7 +533,6 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
   ```json
   {
     "customer_id": 1,
-    "invoice_number": "FTR-2026-007",
     "issue_date": "2026-11-09",
     "due_date": "2026-11-30",
     "items": [
@@ -538,7 +553,7 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
     ]
   }
   ```
-  - `invoice_number` 1–50 karakterdir; satır sonu ve kontrol karakterleri `400` döner.
+  - `invoice_number` gönderilemez (`400`); [numarayı sunucu verir](#fatura-numarası).
   - `quantity_milli` miktarın binde bir ölçeğindeki tam sayı halidir: `1500` = 1,5; `1` = 0,001. En çok `100000000` (100.000) olabilir; verilmezse `1000` (1) kabul edilir. Ondalıklı sayı ve metin `400` döner.
   - `unit` şunlardan biridir: `adet`, `saat`, `gün`, `ay`, `kg`, `gram`, `litre`, `metre`, `m²`, `paket`. Verilmezse `adet` kabul edilir.
   - Yuvarlanmış tutarı 1 kuruşun altında kalan kalem `400` döner.

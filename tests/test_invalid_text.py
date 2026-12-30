@@ -33,7 +33,7 @@ TRANSACTION = {"type": "income", "description": "Satış", "category": "Hizmet g
 BILLING = {"address": "Deneme Sokak No: 1\nAnkara", "tax_office": "Çankaya", "tax_number": "1234567890"}
 CUSTOMER = {"name": "Yeni müşteri", "email": "yeni@example.com", "phone": "555", **BILLING}
 INVOICE = {
-    "customer_id": 1, "invoice_number": "FTR-9", "issue_date": "2026-01-01", "due_date": "2026-01-31",
+    "customer_id": 1, "issue_date": "2026-01-01", "due_date": "2026-01-31",
     "items": [{"description": "İlk", "quantity_milli": 1000, "unit": "saat", "unit_amount_cents": 100, "vat_rate": 20},
               {"description": "İkinci", "quantity_milli": 2000, "unit_amount_cents": 50, "vat_rate": 10}],
 }
@@ -43,7 +43,7 @@ JSON_ENDPOINTS = {
     ("POST", "/api/transactions"): TRANSACTION,
     ("PUT", "/api/transactions/<int:transaction_id>"): TRANSACTION,
     ("POST", "/api/transactions/import"): [TRANSACTION, TRANSACTION],
-    ("PUT", "/api/business"): {"name": "Yeni işletme", **BILLING},
+    ("PUT", "/api/business"): {"name": "Yeni işletme", "invoice_prefix": "ABC", **BILLING},
     ("POST", "/api/customers"): CUSTOMER,
     ("PUT", "/api/customers/<int:customer_id>"): CUSTOMER,
     ("POST", "/api/invoices"): INVOICE,
@@ -140,7 +140,7 @@ class InvalidTextCase(unittest.TestCase):
 
     def add_records(self):
         """Customer, invoice and transaction, each with id 1."""
-        for url, body in (("/api/customers", CUSTOMER), ("/api/invoices", {**INVOICE, "invoice_number": "FTR-1"}),
+        for url, body in (("/api/customers", CUSTOMER), ("/api/invoices", INVOICE),
                           ("/api/transactions", TRANSACTION)):
             res = self.client.post(url, json=body)
             self.assertEqual((res.status_code, res.get_json()["id"]), (201, 1))

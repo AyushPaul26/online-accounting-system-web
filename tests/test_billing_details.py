@@ -25,6 +25,7 @@ CUSTOMER = {"name": "Örnek Müşteri A.Ş.", "email": "bilgi@example.com", "pho
 NEW_BUSINESS = {"name": "Yeni Ünvan", "address": "Yeni adres", "tax_office": "Yeni daire", "tax_number": "2222222222"}
 NEW_CUSTOMER = {"name": "Yeni Müşteri Adı", "email": "yeni@example.com", "phone": "555",
                 "address": "Taşındı", "tax_office": "Başka", "tax_number": "3333333333"}
+PREFIX = {"invoice_prefix": "FTR"}
 EMPTY = {"address": "", "tax_office": "", "tax_number": ""}
 TAX_NUMBER_ERROR = "Vergi numarası 10, T.C. kimlik numarası 11 haneli olmalıdır."
 
@@ -74,12 +75,12 @@ class BillingCase(unittest.TestCase):
     def add_customer(self, **changes):
         return self.ok(self.client.post("/api/customers", json={**CUSTOMER, **changes}), 201)
 
-    def invoice_body(self, customer_id, number="FTR-1"):
-        return {"customer_id": customer_id, "invoice_number": number, "issue_date": "2026-01-01",
+    def invoice_body(self, customer_id):
+        return {"customer_id": customer_id, "issue_date": "2026-01-01",
                 "due_date": "2026-01-31", "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 1000, "vat_rate": 0}]}
 
-    def add_invoice(self, customer_id, number="FTR-1"):
-        return self.ok(self.client.post("/api/invoices", json=self.invoice_body(customer_id, number)), 201)
+    def add_invoice(self, customer_id):
+        return self.ok(self.client.post("/api/invoices", json=self.invoice_body(customer_id)), 201)
 
     def parties(self, invoice_id):
         invoice = self.ok(self.client.get(f"/api/invoices/{invoice_id}"))
@@ -88,12 +89,12 @@ class BillingCase(unittest.TestCase):
 
 class BusinessApiTests(BillingCase):
     def test_new_business_has_empty_details(self):
-        self.assertEqual(self.ok(self.client.get("/api/business")), {"name": "İşletme 1", **EMPTY})
+        self.assertEqual(self.ok(self.client.get("/api/business")), {"name": "İşletme 1", **EMPTY, **PREFIX})
 
     def test_details_are_saved_for_the_own_business_only(self):
-        self.assertEqual(self.ok(self.client.put("/api/business", json=BUSINESS)), BUSINESS)
-        self.assertEqual(self.ok(self.client.get("/api/business")), BUSINESS)
-        self.assertEqual(self.ok(self.other.get("/api/business")), {"name": "İşletme 2", **EMPTY})
+        self.assertEqual(self.ok(self.client.put("/api/business", json=BUSINESS)), {**BUSINESS, **PREFIX})
+        self.assertEqual(self.ok(self.client.get("/api/business")), {**BUSINESS, **PREFIX})
+        self.assertEqual(self.ok(self.other.get("/api/business")), {"name": "İşletme 2", **EMPTY, **PREFIX})
         self.assertEqual(self.ok(self.client.get("/api/auth/me"))["business_name"], BUSINESS["name"])
 
     def test_the_business_cannot_be_chosen_in_the_request(self):
@@ -104,8 +105,8 @@ class BusinessApiTests(BillingCase):
         for body in ({"name": "Ad"}, {"name": "Ad", **EMPTY}, {"name": "Ad", **dict.fromkeys(EMPTY)}):
             with self.subTest(body=body):
                 self.ok(self.client.put("/api/business", json=BUSINESS))
-                self.assertEqual(self.ok(self.client.put("/api/business", json=body)), {"name": "Ad", **EMPTY})
-                self.assertEqual(self.ok(self.client.get("/api/business")), {"name": "Ad", **EMPTY})
+                self.assertEqual(self.ok(self.client.put("/api/business", json=body)), {"name": "Ad", **EMPTY, **PREFIX})
+                self.assertEqual(self.ok(self.client.get("/api/business")), {"name": "Ad", **EMPTY, **PREFIX})
 
     def test_session_is_required(self):
         client = server.app.test_client()
@@ -263,14 +264,14 @@ class InvoicePartyTests(BillingCase):
         self.assertEqual(self.rows("SELECT COUNT(*) FROM invoice_parties"), [(1,)])
 
     def test_rejected_edits_payments_and_cancelling_keep_the_details(self):
-        paid, cancelled = (self.add_invoice(self.customer_id, number)["id"] for number in ("A", "B"))
+        paid, cancelled = (self.add_invoice(self.customer_id)["id"] for _ in range(2))
         self.change_everything()
-        self.ok(self.client.put(f"/api/invoices/{paid}", json=self.invoice_body(self.customer_id, "B")), 409)
+        self.ok(self.client.put(f"/api/invoices/{paid}", json=self.invoice_body(999)), 404)
         payment = self.ok(self.client.post(f"/api/invoices/{paid}/payments", json={
             "amount_cents": 100, "payment_date": "2026-01-02"}), 201)
         self.ok(self.client.post(f"/api/invoices/{cancelled}/cancel"))
         for invoice_id in (paid, cancelled):
-            self.error(self.client.put(f"/api/invoices/{invoice_id}", json=self.invoice_body(self.customer_id, "C")))
+            self.error(self.client.put(f"/api/invoices/{invoice_id}", json=self.invoice_body(self.customer_id)))
             self.assertEqual(self.parties(invoice_id), (BUSINESS, CUSTOMER))
         self.ok(self.client.delete(f"/api/invoices/{paid}/payments/{payment['payment_id']}"))
         self.assertEqual(self.parties(paid), (BUSINESS, CUSTOMER))
@@ -287,12 +288,12 @@ class InvoicePartyTests(BillingCase):
         self.assertEqual(self.parties(invoice_id), (NEW_BUSINESS, NEW_CUSTOMER))
 
     def test_deleting_the_invoice_deletes_its_details(self):
-        first, second = (self.add_invoice(self.customer_id, number)["id"] for number in ("A", "B"))
+        first, second = (self.add_invoice(self.customer_id)["id"] for _ in range(2))
         self.assertEqual(self.client.delete(f"/api/invoices/{second}").status_code, 204)
         self.assertEqual(self.rows("SELECT invoice_id FROM invoice_parties"), [(first,)])
         self.change_everything()
         # SQLite silinen son faturanın numarasını yeniden kullanır; eski bilgi yeni faturaya geçmemeli.
-        self.assertEqual(self.add_invoice(self.customer_id, "C")["id"], second)
+        self.assertEqual(self.add_invoice(self.customer_id)["id"], second)
         self.assertEqual(self.parties(second), (NEW_BUSINESS, NEW_CUSTOMER))
 
     def test_invoice_is_not_saved_without_its_details(self):
@@ -344,13 +345,13 @@ class MigrationTests(BillingCase):
             server.ensure_database_schema()
             self.assertEqual(self.dump(), self.before)
             self.assertEqual(self.rows("SELECT * FROM invoice_parties"), [])
-        self.assertEqual(self.ok(self.client.get("/api/business")), {"name": "İşletme 1", **EMPTY})
+        self.assertEqual(self.ok(self.client.get("/api/business")), {"name": "İşletme 1", **EMPTY, **PREFIX})
         self.assertEqual(self.parties(self.invoice_id), (
             {"name": "İşletme 1", **EMPTY}, {"name": "Eski müşteri", "email": "", "phone": "", **EMPTY}))
         self.ok(self.client.put("/api/business", json=BUSINESS))
         self.ok(self.client.put(f"/api/customers/{self.customer_id}", json=CUSTOMER))
         self.assertEqual(self.parties(self.invoice_id), (BUSINESS, CUSTOMER))
-        new_id = self.add_invoice(self.customer_id, "YENI")["id"]
+        new_id = self.add_invoice(self.customer_id)["id"]
         server.ensure_database_schema()
         self.ok(self.client.put("/api/business", json=NEW_BUSINESS))
         self.assertEqual(self.parties(new_id), (BUSINESS, CUSTOMER))
@@ -359,7 +360,7 @@ class MigrationTests(BillingCase):
         self.execute("ALTER TABLE businesses ADD COLUMN address TEXT NOT NULL DEFAULT ''")
         server.ensure_database_schema()
         self.assertEqual(self.dump(), self.before)
-        self.assertEqual(self.ok(self.client.put("/api/business", json=BUSINESS)), BUSINESS)
+        self.assertEqual(self.ok(self.client.put("/api/business", json=BUSINESS)), {**BUSINESS, **PREFIX})
 
     def test_result_equals_a_new_database(self):
         server.ensure_database_schema()

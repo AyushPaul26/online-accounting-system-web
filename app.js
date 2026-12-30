@@ -221,7 +221,7 @@ for (const id of ["add-button","empty-add"]) $(id).addEventListener("click",()=>
 for (const id of ["close-dialog","cancel-dialog"]) $(id).addEventListener("click",()=>$ ("transaction-dialog").close());
 
 // Ad, adres ve vergi bilgileri işletme ve müşteri formunda ortaktır. Alanın kimliği önek + API adıdır: company-tax-office ↔ tax_office.
-const companyKeys=["name","address","tax_office","tax_number"], customerKeys=["name","email","phone","address","tax_office","tax_number"];
+const companyKeys=["name","address","tax_office","tax_number","invoice_prefix"], customerKeys=["name","email","phone","address","tax_office","tax_number"];
 const detailField=(prefix,key)=>$(`${prefix}-${key.replace("_","-")}`);
 function setFieldError(field,message) {
  $(`${field.id}-error`).textContent=message;
@@ -237,13 +237,14 @@ function readDetails(prefix,keys) { // hata varsa alanında gösterilir, odak il
   name:data.name?"":prefix==="company"?"İşletme adını girin.":"Ad soyad veya ünvan alanı zorunludur.",
   address:data.address.split("\n").length>5?"Adres en çok 5 satır olabilir.":"",
   tax_number:!data.tax_number||/^[0-9]{10,11}$/.test(data.tax_number)?"":"Vergi numarası 10, T.C. kimlik numarası 11 rakamdan oluşmalı.",
+  invoice_prefix:/^[A-Za-z0-9ÇĞİÖŞÜçğıöşü]{1,10}$/.test(data.invoice_prefix)?"":"Fatura ön eki 1–10 harf veya rakamdan oluşmalı.",
  };
  $(`${prefix}-form-error`).textContent=""; for (const key of keys) setFieldError(detailField(prefix,key),errors[key]||"");
  const wrong=keys.find(key=>errors[key]); if (!wrong) return data;
  detailField(prefix,wrong).focus(); return null;
 }
 // Sunucu hatası alan adı taşımaz: ileti bir alandan söz ediyorsa o alanda, etmiyorsa formun altında gösterilir.
-const detailErrorWords=[["email",/e-posta/i],["phone",/telefon/i],["tax_office",/vergi dairesi/i],["tax_number",/vergi|kimlik/i],["address",/adres/i],["name",/adı/]];
+const detailErrorWords=[["invoice_prefix",/ön eki/],["email",/e-posta/i],["phone",/telefon/i],["tax_office",/vergi dairesi/i],["tax_number",/vergi|kimlik/i],["address",/adres/i],["name",/adı/]];
 function showDetailsError(prefix,keys,error) {
  const key=error.status===400?detailErrorWords.find(([,words])=>words.test(error.message))?.[0]:null;
  if (keys.includes(key)) { setFieldError(detailField(prefix,key),error.message); detailField(prefix,key).focus(); } else $(`${prefix}-form-error`).textContent=error.message;
@@ -464,15 +465,14 @@ async function openInvoiceDialog(invoice=null){
  editingInvoiceId=invoice?invoice.id:null;
  $("invoice-form").reset(); $("invoice-items").replaceChildren();
  const select=$("invoice-customer"); select.replaceChildren(new Option("Müşteri seçin",""),...customers.map(customer=>new Option(customer.name,String(customer.id))));
- $("invoice-no-customer").hidden=customers.length>0; $("invoice-save-button").disabled=customers.length===0;
+ $("invoice-number-hint").hidden=Boolean(invoice); $("invoice-no-customer").hidden=customers.length>0; $("invoice-save-button").disabled=customers.length===0;
  if(invoice){
   for(const item of invoice.items)addInvoiceItem(item);
-  select.value=String(invoice.customer_id); $("invoice-number").value=invoice.invoice_number;
+  select.value=String(invoice.customer_id);
   $("invoice-issue-date").value=invoice.issue_date; $("invoice-due-date").value=invoice.due_date; $("invoice-due-date").min=invoice.issue_date;
  }else{
   addInvoiceItem();
   $("invoice-issue-date").value=today(); $("invoice-due-date").value=today(); $("invoice-due-date").min=today();
-  const stamp=`${today().replaceAll("-","")}-${Date.now().toString().slice(-6)}`; $("invoice-number").value=`FTR-${stamp}`;
  }
  $("invoice-dialog-eyebrow").textContent=invoice?"FATURA DÜZENLE":"FATURA OLUŞTUR";
  $("invoice-dialog-title").textContent=invoice?`${invoice.invoice_number} faturasını düzenle`:"Yeni fatura";
@@ -551,12 +551,12 @@ $("invoice-form").addEventListener("submit",async event=>{
  if(!items){$("invoice-form-error").textContent="Her kalem için açıklama, geçerli birim fiyat ve miktar girin (en çok 100000; en fazla üç ondalık, ör. 1,5).";return;}
  const issueDate=$("invoice-issue-date").value,dueDate=$("invoice-due-date").value;
  if(!issueDate||!dueDate||dueDate<issueDate){$("invoice-form-error").textContent="Vade tarihi düzenleme tarihinden önce olamaz.";return;}
- const payload={customer_id:Number($("invoice-customer").value),invoice_number:$("invoice-number").value.trim(),issue_date:issueDate,due_date:dueDate,items};
+ const payload={customer_id:Number($("invoice-customer").value),issue_date:issueDate,due_date:dueDate,items};
  const button=$("invoice-save-button");button.disabled=true;button.textContent="Kaydediliyor…";
  const editing=editingInvoiceId;
  try{
   if(editing){await api(`/api/invoices/${editing}`,{method:"PUT",body:JSON.stringify(payload)});await refreshView();$("invoice-dialog").close();notify("Fatura güncellendi.");openInvoiceDetail(editing);}
-  else{const saved=await api("/api/invoices",{method:"POST",body:JSON.stringify(payload)});await refreshView();$("invoice-dialog").close();notify("Fatura oluşturuldu.");openInvoiceDetail(saved.id);}
+  else{const saved=await api("/api/invoices",{method:"POST",body:JSON.stringify(payload)});await refreshView();$("invoice-dialog").close();notify(`${saved.invoice_number} numaralı fatura oluşturuldu.`);openInvoiceDetail(saved.id);}
  }
  catch(error){$("invoice-form-error").textContent=error.message;}
  finally{button.disabled=customers.length===0;button.textContent=editing?"Değişiklikleri kaydet":"Faturayı kaydet";}

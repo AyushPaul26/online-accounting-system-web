@@ -67,8 +67,8 @@ class LineVatCase(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as connection:
             return connection.execute(sql, params).fetchall()
 
-    def body(self, items, number="FTR-1", **extra):
-        return {"customer_id": 1, "invoice_number": number, "issue_date": "2026-01-01", "due_date": "2026-01-31",
+    def body(self, items, **extra):
+        return {"customer_id": 1, "issue_date": "2026-01-01", "due_date": "2026-01-31",
                 "items": items, **extra}
 
     def ok(self, response, status=200):
@@ -80,8 +80,8 @@ class LineVatCase(unittest.TestCase):
         self.assertEqual(list(response.get_json()), ["error"])
         return response.get_json()["error"]
 
-    def create(self, *items, number="FTR-1"):
-        return self.ok(self.client.post("/api/invoices", json=self.body(list(items), number)), 201)
+    def create(self, *items):
+        return self.ok(self.client.post("/api/invoices", json=self.body(list(items))), 201)
 
     def pay(self, invoice_id, cents, status=201):
         response = self.client.post(
@@ -109,21 +109,21 @@ class AmountTests(LineVatCase):
     def test_every_rate(self):
         for rate, vat in ((0, 0), (1, 100), (10, 1000), (20, 2000)):
             with self.subTest(rate):
-                invoice = self.create(line(10000, rate), number=f"FTR-{rate}")
+                invoice = self.create(line(10000, rate))
                 self.assert_amounts(invoice, 10000, vat)
                 self.assertEqual(invoice["vat_breakdown"],
                                  [{"vat_rate": rate, "subtotal_cents": 10000, "vat_cents": vat}])
-        invoice = self.create(*(line(10000, rate) for rate in reversed(RATES)), number="FTR-X")
+        invoice = self.create(*(line(10000, rate) for rate in reversed(RATES)))
         self.assert_amounts(invoice, 40000, 3100)
         self.assertEqual([group["vat_rate"] for group in invoice["vat_breakdown"]], list(RATES))
 
     def test_vat_is_rounded_per_rate_and_not_per_line(self):
         # Kalem kalem: 3 × yuvarla(0,4) = 0; grupta: yuvarla(1,2) = 1
-        self.assert_amounts(self.create(*[line(2, 20)] * 3, number="A"), 6, 1)
+        self.assert_amounts(self.create(*[line(2, 20)] * 3), 6, 1)
         # Kalem kalem: 2 × yuvarla(0,5) = 2; grupta: yuvarla(1,0) = 1
-        self.assert_amounts(self.create(*[line(5, 10)] * 2, number="B"), 10, 1)
+        self.assert_amounts(self.create(*[line(5, 10)] * 2), 10, 1)
         # Gruplar ayrı yuvarlanır: 0,5 → 1 ve 0,6 → 1; bütün KDV birlikte yuvarlansaydı 1 olurdu
-        invoice = self.create(line(5, 10), line(3, 20), number="C")
+        invoice = self.create(line(5, 10), line(3, 20))
         self.assert_amounts(invoice, 8, 2)
         self.assertEqual([group["vat_cents"] for group in invoice["vat_breakdown"]], [1, 1])
 
@@ -132,19 +132,19 @@ class AmountTests(LineVatCase):
                 (1050, 1, 11), (1049, 1, 10), (50, 1, 1), (49, 1, 0), (5, 10, 1), (4, 10, 0), (15, 10, 2), (2, 20, 0),
                 (3, 20, 1))):
             with self.subTest(cents=cents, rate=rate):
-                self.assert_amounts(self.create(line(cents, rate), number=str(number)), cents, vat)
+                self.assert_amounts(self.create(line(cents, rate)), cents, vat)
 
     def test_largest_amounts(self):
         # 9.999.999.999.999 = 99.999 × 99.999.999 + 100.099.998; tek kalemde tam sayı olarak bölünmez
         big, rest = line(99_999_999, 20, 99_999), line(100_099_998, 20)
         self.assertEqual(big["quantity_milli"] // 1000 * big["unit_amount_cents"] + rest["unit_amount_cents"], MAX_SUBTOTAL)
-        self.assert_amounts(self.create(big, rest, number="A"), MAX_SUBTOTAL, 2_000_000_000_000)
-        invoice = self.create(big, {**rest, "vat_rate": 10}, number="B")
+        self.assert_amounts(self.create(big, rest), MAX_SUBTOTAL, 2_000_000_000_000)
+        invoice = self.create(big, {**rest, "vat_rate": 10})
         self.assertEqual(invoice["vat_breakdown"], expected_breakdown([big, {**rest, "vat_rate": 10}]))
         self.assertEqual(self.pay(invoice["id"], invoice["total_cents"])["invoice_status"], "paid")
         # Sınır oranların her biri için değil bütün fatura içindir.
         self.assertIn("üst sınırı", self.error(self.client.post(
-            "/api/invoices", json=self.body([big, rest, line(1, 0)], "C"))))
+            "/api/invoices", json=self.body([big, rest, line(1, 0)]))))
 
     def test_update_replaces_the_rates(self):
         invoice = self.create(line(10000, 20), line(10000, 10))
@@ -172,7 +172,7 @@ class AmountTests(LineVatCase):
         for number in range(40):
             items = [line(generator.choice((1, 5, 49, 50, 333, 1050, 99_999)), generator.choice(RATES),
                           generator.randint(1, 3)) for _ in range(generator.randint(1, 6))]
-            invoice = self.create(*items, number=f"FTR-{number}")
+            invoice = self.create(*items)
             breakdown = expected_breakdown(items)
             self.assertEqual(invoice["vat_breakdown"], breakdown)
             self.assert_amounts(invoice, *(sum(group[key] for group in breakdown) for key in AMOUNTS[:2]))
@@ -220,9 +220,9 @@ class ValidationTests(LineVatCase):
         for bad in bad_lines:
             for method, url in (("POST", "/api/invoices"), ("PUT", f"/api/invoices/{invoice['id']}")):
                 with self.subTest(method=method, vat_rate=bad.get("vat_rate", "yok")):
-                    message = self.error(self.client.open(url, method=method, json=self.body([line(100, 10), bad], "X")))
+                    message = self.error(self.client.open(url, method=method, json=self.body([line(100, 10), bad])))
                     self.assertEqual(message, "2. kalemin KDV oranı %0, %1, %10 veya %20 olmalıdır.")
-        self.assertEqual(self.rows("SELECT invoice_number FROM invoices"), [("FTR-1",)])
+        self.assertEqual(self.rows("SELECT invoice_number FROM invoices"), [("FTR-2026-001",)])
         self.assertEqual(self.ok(self.client.get(f"/api/invoices/{invoice['id']}")), invoice)
 
     def test_invoice_level_rate_is_rejected(self):
@@ -234,7 +234,7 @@ class ValidationTests(LineVatCase):
                 for method, url in (("POST", "/api/invoices"), ("PUT", f"/api/invoices/{invoice['id']}")):
                     with self.subTest(method=method, vat_rate=rate, item=item):
                         message = self.error(self.client.open(
-                            url, method=method, json=self.body([item], "X", vat_rate=rate)))
+                            url, method=method, json=self.body([item], vat_rate=rate)))
                         self.assertIn("her kalem için ayrı", message)
                         self.assertIn("Sayfayı yenileyip", message)
         self.assertEqual(self.ok(self.client.get("/api/invoices"))[0]["total_cents"], 12000)
@@ -255,8 +255,11 @@ def old_schema(version):
         return shorter
 
     rate_line = "    vat_rate INTEGER NOT NULL DEFAULT 0 CHECK (vat_rate IN (0, 1, 10, 20)),\n"
-    schema = without(SCHEMA, r"^ +quantity_milli .*\n", "    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),\n")
-    schema = without(schema, r"^ +unit TEXT .*\n")
+    schema = without(SCHEMA, r"^ +invoice_prefix .*\n")
+    schema = without(schema, r"^CREATE TABLE IF NOT EXISTS invoice_counters \((.*\n)+?\);\n")
+    if version < 8:
+        schema = without(schema, r"^ +quantity_milli .*\n", "    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),\n")
+        schema = without(schema, r"^ +unit TEXT .*\n")
     if version < 7:
         schema = without(schema, r",( --.*)?\n +vat_rate .*\n", "\n")  # son sütun: önceki satırın virgülü de gider
     if 2 <= version < 7:
@@ -288,7 +291,7 @@ class FailingConnection(sqlite3.Connection):
 
 
 class MigrationTests(unittest.TestCase):
-    VERSIONS = (1, 2, 3, 4, 5, 6, 7)
+    VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -333,8 +336,9 @@ class MigrationTests(unittest.TestCase):
                                      else "paid" if paid == total else "partially_paid")
                 connection.execute(f"INSERT INTO invoices ({', '.join(columns)}) "
                                    f"VALUES ({', '.join('?' * len(columns))})", tuple(columns.values()))
-                connection.executemany("INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents) "
-                                       "VALUES (?, ?, ?, ?)", [(number, *item) for item in items])
+                quantity_sql = "quantity_milli" if version >= 8 else "quantity"
+                connection.executemany(f"INSERT INTO invoice_items (invoice_id, description, {quantity_sql}, unit_amount_cents) "
+                                       f"VALUES (?, ?, ? * {1000 if version >= 8 else 1}, ?)", [(number, *item) for item in items])
                 if version >= 7:
                     connection.execute("UPDATE invoice_items SET vat_rate = ? WHERE invoice_id = ?", (rate, number))
                 if paid:
@@ -394,7 +398,7 @@ class MigrationTests(unittest.TestCase):
                 with self.assertRaises(sqlite3.IntegrityError):
                     connection.execute("INSERT INTO invoice_items (invoice_id, description, unit_amount_cents, vat_rate) "
                                        "VALUES (1, 'X', 1, 18)")
-            for table in ("invoices", "invoice_items"):
+            for table in ("businesses", "invoices", "invoice_items", "invoice_counters"):
                 with self.subTest(version=version, table=table):
                     self.assertEqual(self.columns(path, table), self.columns(new, table))
         self.assertNotIn("vat_rate", [column[0] for column in self.columns(new, "invoices")])
@@ -415,7 +419,7 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(*items)
 
     def test_interrupted_migration_changes_nothing_and_can_be_repeated(self):
-        for version in (1, 2, 6, 7):
+        for version in (1, 2, 6, 7, 8):
             # Oturum anahtarları rastgeledir; kullanıcısız veritabanı her seferinde aynı sonucu verir.
             path, _ = self.make_database(version, invoices=12, with_user=False)
             before = self.dump(path)

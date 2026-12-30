@@ -14,7 +14,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 import server
-from tests.helpers import sign_in
+from tests.helpers import renumber, sign_in
 from database.init_db import hash_password
 
 
@@ -121,7 +121,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         cust_id = cust_res.get_json()["id"]
 
         self.client.post("/api/invoices", json={
-            "customer_id": cust_id, "invoice_number": "FTR-EXCEL-01",
+            "customer_id": cust_id,
             "issue_date": "2026-11-01", "due_date": "2026-11-25",
             "items": [{"description": "Sunucu Kurulumu", "quantity_milli": 1000, "unit_amount_cents": 1200000, "vat_rate": 0}]
         })
@@ -133,7 +133,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         text = res.data.decode("utf-8")
         self.assertTrue(text.startswith("\ufeff"))
         self.assertIn("Fatura No;Müşteri;Düzenleme Tarihi;Vade Tarihi;Durum;Toplam Tutar (TL);Tahsil Edilen (TL);Kalan Bakiye (TL)", text)
-        self.assertIn("FTR-EXCEL-01", text)
+        self.assertIn("FTR-2026-001", text)
         self.assertIn("Yıldız Holding", text)
 
     def test_export_invoice_pdf(self):
@@ -143,7 +143,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         cust_id = cust_res.get_json()["id"]
 
         inv_res = self.client.post("/api/invoices", json={
-            "customer_id": cust_id, "invoice_number": "FTR-PDF-99",
+            "customer_id": cust_id,
             "issue_date": "2026-11-01", "due_date": "2026-11-15",
             "items": [
                 {"description": "ERP Entegrasyonu", "quantity_milli": 1000, "unit_amount_cents": 3500000, "vat_rate": 0},
@@ -160,18 +160,21 @@ class ReportsExportApiTestCase(unittest.TestCase):
         res = self.client.get(f"/api/reports/invoices/{inv_id}/pdf")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.headers.get("Content-Type"), "application/pdf")
-        self.assertIn("fatura_FTR-PDF-99.pdf", res.headers.get("Content-Disposition", ""))
+        self.assertIn("fatura_FTR-2026-001.pdf", res.headers.get("Content-Disposition", ""))
 
         # Standart PDF dosya başlığı kontrolü
         self.assertTrue(res.data.startswith(b"%PDF-"))
 
     def create_invoice(self, number, items=None, customer_name="Şişli Ofis Ltd."):
         customer = self.client.post("/api/customers", json={"name": customer_name}).get_json()
-        return self.client.post("/api/invoices", json={
-            "customer_id": customer["id"], "invoice_number": number,
+        response = self.client.post("/api/invoices", json={
+            "customer_id": customer["id"],
             "issue_date": "2026-11-01", "due_date": "2026-11-15",
             "items": items or [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 0}],
         })
+        if response.status_code == 201:
+            renumber(response.get_json()["id"], number)
+        return response
 
     def test_invoice_pdf_filename_is_a_safe_header(self):
         self.login()
@@ -194,23 +197,9 @@ class ReportsExportApiTestCase(unittest.TestCase):
                 self.assertEqual(unquote(encoded), full_name)
                 self.assertNotIn(";", encoded)
 
-    def test_control_characters_in_invoice_number_are_rejected(self):
-        self.login()
-        for number in ("A\nB", "A\r\nX: 1", "FTR-1\n", "A\tB", "A\x00B", "A\x7fB", "A\u2028B"):
-            with self.subTest(number=number):
-                res = self.create_invoice(number)
-                self.assertEqual(res.status_code, 400)
-                self.assertIn("kontrol karakteri", res.get_json()["error"])
-
     def test_old_invoice_number_with_newline_can_still_be_downloaded(self):
         self.login()
-        invoice = self.create_invoice("ESKI").get_json()
-        conn = sqlite3.connect(self.temp_db_path)
-        try:
-            conn.execute("UPDATE invoices SET invoice_number = ? WHERE id = ?", ("ESKI\r\n1", invoice["id"]))
-            conn.commit()
-        finally:
-            conn.close()
+        invoice = self.create_invoice("ESKI\r\n1").get_json()
         res = self.client.get(f"/api/reports/invoices/{invoice['id']}/pdf")
         self.assertEqual(res.status_code, 200)
         self.assertIn('filename="fatura_ESKI__1.pdf"', res.headers["Content-Disposition"])
@@ -453,7 +442,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
                     "address": "Hayali Cadde No: 2\nÇankaya / Ankara", "tax_office": "Çankaya", "tax_number": "11111111111"}
         self.assertEqual(self.client.put("/api/business", json=seller).status_code, 200)
         invoice = self.create_invoice("FTR-56").get_json()
-        body = {key: invoice[key] for key in ("customer_id", "invoice_number", "issue_date", "due_date", "items")}
+        body = {key: invoice[key] for key in ("customer_id", "issue_date", "due_date", "items")}
         self.client.put(f"/api/customers/{invoice['customer_id']}", json=customer)
         self.client.put(f"/api/invoices/{invoice['id']}", json=body)
         expected = [
@@ -549,7 +538,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         self.login()
         cust = self.client.post("/api/customers", json={"name": "Ege Tasarım Stüdyosu"}).get_json()
         self.client.post("/api/invoices", json={
-            "customer_id": cust["id"], "invoice_number": "FTR-OZET-1",
+            "customer_id": cust["id"],
             "issue_date": "2026-01-05", "due_date": "2026-01-20",
             "items": [{"description": "Tasarım", "quantity_milli": 2000, "unit_amount_cents": 150000, "vat_rate": 0}],
         })

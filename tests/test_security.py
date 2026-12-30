@@ -19,6 +19,7 @@ if str(ROOT_DIR) not in sys.path:
 from database import init_db
 from database.init_db import hash_password, migrate_schema
 import server
+from tests.helpers import renumber
 
 
 class SecurityHardeningTestCase(unittest.TestCase):
@@ -246,10 +247,11 @@ class CsvFormulaInjectionTests(unittest.TestCase):
         for text in (*self.DANGEROUS, "Normal Müşteri"):
             customer = self.client.post("/api/customers", json={"name": text}).get_json()
             res = self.client.post("/api/invoices", json={
-                "customer_id": customer["id"], "invoice_number": text,
+                "customer_id": customer["id"],
                 "issue_date": "2026-01-05", "due_date": "2026-02-05",
                 "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 5000, "vat_rate": 0}]})
             self.assertEqual(res.status_code, 201)
+            renumber(res.get_json()["id"], text)
         rows = self.rows("/api/reports/invoices/export")
         expected = {"'" + text for text in self.DANGEROUS} | {"Normal Müşteri"}
         self.assertEqual({row[0] for row in rows}, expected)

@@ -69,7 +69,6 @@ class InvoiceApiTestCase(unittest.TestCase):
         self.login()
         payload = {
             "customer_id": self.customer_id,
-            "invoice_number": "FTR-2026-001",
             "issue_date": "2026-11-01",
             "due_date": "2026-11-20",
             "items": [
@@ -96,7 +95,6 @@ class InvoiceApiTestCase(unittest.TestCase):
         # 1. Kalemsiz fatura
         res1 = self.client.post("/api/invoices", json={
             "customer_id": self.customer_id,
-            "invoice_number": "FTR-X",
             "issue_date": "2026-11-01",
             "due_date": "2026-11-10",
             "items": []
@@ -106,7 +104,6 @@ class InvoiceApiTestCase(unittest.TestCase):
         # 2. Vade tarihi düzenleme tarihinden önce
         res2 = self.client.post("/api/invoices", json={
             "customer_id": self.customer_id,
-            "invoice_number": "FTR-X",
             "issue_date": "2026-11-10",
             "due_date": "2026-11-01",
             "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 0}]
@@ -116,7 +113,6 @@ class InvoiceApiTestCase(unittest.TestCase):
         # 3. Var olmayan müşteri
         res3 = self.client.post("/api/invoices", json={
             "customer_id": 99999,
-            "invoice_number": "FTR-X",
             "issue_date": "2026-11-01",
             "due_date": "2026-11-10",
             "items": [{"description": "Hizmet", "quantity_milli": 1000, "unit_amount_cents": 10000, "vat_rate": 0}]
@@ -128,7 +124,6 @@ class InvoiceApiTestCase(unittest.TestCase):
         self.login()
         create_res = self.client.post("/api/invoices", json={
             "customer_id": self.customer_id,
-            "invoice_number": "FTR-PAY-01",
             "issue_date": "2026-11-01",
             "due_date": "2026-11-15",
             "items": [{"description": "Danışmanlık Hizmeti", "quantity_milli": 1000, "unit_amount_cents": 1000000, "vat_rate": 0}]

@@ -26,7 +26,8 @@ class BillingTestCase(BrowserTestCase):
         self.assertTrue(response.ok, response.text())
 
     def company(self):
-        return self.context.request.get("/api/business").json()
+        """Kayıtlı işletme bilgileri; fatura ön eki kendi testindedir."""
+        return {key: value for key, value in self.context.request.get("/api/business").json().items() if key in COMPANY}
 
     def open_settings(self):
         self.open_page("settings")
@@ -79,6 +80,30 @@ class CompanySettingsTests(BillingTestCase):
         expect(self.form.get_by_label("Adres")).to_have_value(COMPANY["address"])
         expect(self.form.get_by_label("Vergi / T.C. kimlik no")).to_have_value("1234567890")
         expect(self.page.locator("#business-name")).to_have_text("işık <b>Yazılım</b>")
+
+    def test_invoice_prefix_changes_the_next_number(self):
+        customer = self.add_customer()
+        self.assertEqual(self.add_invoice(customer)["invoice_number"], "FTR-2026-001")
+        self.open_settings()
+        prefix = self.form.get_by_label("Fatura numarası ön eki")
+        expect(prefix).to_have_value("FTR")
+        prefix.fill("A-B")
+        self.save()
+        self.expect_field_error(self.form, "Fatura numarası ön eki", "1–10 harf veya rakam")
+        prefix.fill("ATÖLYE")
+        self.save()
+        self.expect_toast("İşletme bilgileri kaydedildi.")
+        self.open_page("invoices")
+        self.page.get_by_role("button", name="Yeni fatura").click()
+        form = self.page.locator("#invoice-form")
+        expect(form).to_contain_text("Fatura numarası kaydederken sıradan verilir.")
+        form.get_by_label("Müşteri *").select_option(index=1)
+        form.get_by_label("Açıklama").fill("Hizmet")
+        form.get_by_label("Birim fiyat (TL)").fill("10")
+        form.get_by_role("button", name="Faturayı kaydet").click()
+        expect(self.page.locator("#invoice-detail-title")).to_have_text("ATÖLYE-2026-002")
+        self.detail.get_by_role("button", name="Düzenle").click()
+        expect(form.locator("#invoice-number-hint")).to_be_hidden()
 
     def test_wrong_values_are_reported_on_their_own_field(self):
         self.open_settings()
@@ -247,28 +272,28 @@ class InvoicePartiesTests(BillingTestCase):
     def test_invoice_keeps_the_details_of_the_day_it_was_issued(self):
         self.save_company()
         customer = self.post("/api/customers", **CUSTOMER)
-        self.add_invoice(customer, "FTR-1")
+        self.add_invoice(customer)
         self.save_company(name="Yeni Ünvan A.Ş.", address="", tax_office="", tax_number="12345678901")
         response = self.context.request.put(f"/api/customers/{customer['id']}", data={"name": "Çelik Ltd."})
         self.assertTrue(response.ok, response.text())
 
-        self.open_invoice("FTR-1")
+        self.open_invoice("FTR-2026-001")
         expect(self.party("Satıcı")).to_have_text("SatıcıIşık Yazılım A.Ş." + COMPANY["address"] + "Vergi dairesiKadıköyVKN1234567890")
         self.assertIn(COMPANY["address"], self.party("Satıcı").inner_text())  # satır sonu ekranda da var
         for value in CUSTOMER.values():
             self.assertIn(value, self.party("Müşteri").inner_text())
 
-        self.add_invoice(customer, "FTR-2")
+        self.add_invoice(customer)
         self.page.reload()
-        self.open_invoice("FTR-2")  # boş alanların etiketi de yazılmaz
+        self.open_invoice("FTR-2026-002")  # boş alanların etiketi de yazılmaz
         expect(self.party("Satıcı")).to_have_text("SatıcıYeni Ünvan A.Ş.T.C. Kimlik No12345678901")
         expect(self.party("Müşteri")).to_have_text("MüşteriÇelik Ltd.")
 
     def test_editing_an_unpaid_invoice_renews_the_details(self):
         self.save_company()
-        self.add_invoice(self.add_customer("Demir Ltd."), "FTR-1")
+        self.add_invoice(self.add_customer("Demir Ltd."))
         self.save_company(name="Yeni Ünvan A.Ş.")
-        self.open_invoice("FTR-1")
+        self.open_invoice("FTR-2026-001")
         expect(self.party("Satıcı")).to_contain_text("Işık Yazılım A.Ş.")
         self.detail.get_by_role("button", name="Düzenle").click()
         self.page.locator("#invoice-form").get_by_role("button", name="Değişiklikleri kaydet").click()
@@ -280,7 +305,7 @@ class BillingLayoutTests(BillingTestCase):
     def test_long_details_fit_every_width_and_theme(self):
         long = {"name": "Ü" * 100, "address": "\n".join(["A" * 59] * 5), "tax_office": "V" * 60}
         self.save_company(**long)
-        self.add_invoice(self.post("/api/customers", **{**CUSTOMER, **long, "email": f"{'e' * 80}@ornek.com"}), "FTR-1")
+        self.add_invoice(self.post("/api/customers", **{**CUSTOMER, **long, "email": f"{'e' * 80}@ornek.com"}))
         self.page.goto("/")
         for theme in ("light", "dark"):
             self.page.evaluate("theme => localStorage.setItem('hesap.theme', theme)", theme)
@@ -291,7 +316,7 @@ class BillingLayoutTests(BillingTestCase):
                     self.open_settings()
                     self.expect_no_overflow("document.documentElement")
                     self.expect_no_overflow("document.getElementById('sidebar')")
-                    self.open_invoice("FTR-1")
+                    self.open_invoice("FTR-2026-001")
                     self.expect_no_overflow("document.getElementById('invoice-detail-dialog')")
                     self.page.locator("#invoice-detail-close").click()
                     self.open_page("customers")

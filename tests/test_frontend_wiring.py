@@ -304,6 +304,7 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertIn("const vatRates = [0, 1, 10, 20];", APP_JS)
         self.assertRegex(APP_JS, r"result\.push\(\{description,quantity_milli:[^}]*,vat_rate:Number\(")
         payload = re.search(r"const payload=\{customer_id:(.+?)\};", APP_JS).group(1)
+        self.assertNotIn("invoice_number", payload)  # numarayı sunucu verir
         self.assertNotIn("vat_rate", payload)  # sunucu fatura düzeyindeki oranı reddeder
         self.assertNotIn("invoice.vat_rate", APP_JS)
         self.assertIn("vatLines(invoice.vat_breakdown)", APP_JS)

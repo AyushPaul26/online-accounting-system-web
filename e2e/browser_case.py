@@ -166,12 +166,20 @@ class BrowserTestCase(unittest.TestCase):
     def add_customer(self, name="Örnek Ltd."):
         return self.post("/api/customers", name=name, email="", phone="")
 
-    def add_invoice(self, customer, number="FTR-1", cents=100_000, vat_rate=20, due_date=TODAY, items=None):
-        """Tek kalemli fatura; birden çok kalem için ``items`` verilir."""
+    def add_invoice(self, customer, number=None, cents=100_000, vat_rate=20, due_date=TODAY, items=None):
+        """Tek kalemli fatura; birden çok kalem için ``items`` verilir.
+
+        ``number`` verilirse fatura, numarasını kullanıcının yazdığı eski bir fatura gibi olur.
+        """
         items = items or [{"description": "Danışmanlık", "quantity_milli": 1000, "unit_amount_cents": cents, "vat_rate": vat_rate}]
-        return self.post(
-            "/api/invoices", customer_id=customer["id"], invoice_number=number, issue_date=TODAY, due_date=due_date,
-            items=items)
+        invoice = self.post(
+            "/api/invoices", customer_id=customer["id"], issue_date=TODAY, due_date=due_date, items=items)
+        if number:
+            with closing(sqlite3.connect(server.DB_PATH)) as connection:
+                connection.execute("UPDATE invoices SET invoice_number = ? WHERE id = ?", (number, invoice["id"]))
+                connection.commit()
+            invoice["invoice_number"] = number
+        return invoice
 
     def add_transaction(self, description="Web tasarım", cents=125_050, category=INCOME_CATEGORY, kind="income"):
         return self.post(

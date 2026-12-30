@@ -2,7 +2,6 @@
 
 from datetime import date
 import re
-import unicodedata
 
 from flask import Blueprint, jsonify, request, session
 
@@ -193,18 +192,16 @@ def validate_invoice(payload):
     if "vat_rate" in payload:
         # Önbellekteki eski arayüz böyle gönderir; yok sayılsaydı fatura yanlış KDV ile kaydedilirdi.
         raise ValueError("KDV oranı artık her kalem için ayrı gönderilir. Sayfayı yenileyip tekrar deneyin.")
+    if "invoice_number" in payload:
+        # Önbellekteki eski arayüz gönderir; yok sayılsaydı fatura kullanıcının gördüğünden başka numara alırdı.
+        raise ValueError("Fatura numarası otomatik verilir. Sayfayı yenileyip tekrar deneyin.")
     customer_id = payload.get("customer_id")
-    invoice_number = payload.get("invoice_number")
     issue_date = payload.get("issue_date")
     due_date = payload.get("due_date")
     items = payload.get("items")
 
     if type(customer_id) is not int or not 0 < customer_id <= MAX_INTEGER:
         raise ValueError("Geçerli bir müşteri seçilmelidir.")
-    if not isinstance(invoice_number, str) or not invoice_number.strip() or len(invoice_number.strip()) > 50:
-        raise ValueError("Fatura numarası 1–50 karakter arasında olmalıdır.")
-    if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in invoice_number):
-        raise ValueError("Fatura numarası satır sonu veya kontrol karakteri içeremez.")
 
     try:
         if not isinstance(issue_date, str) or date.fromisoformat(issue_date).isoformat() != issue_date:
@@ -263,7 +260,23 @@ def validate_invoice(payload):
     if subtotal_cents > MAX_INVOICE_SUBTOTAL_CENTS:
         raise ValueError("Fatura ara toplamı izin verilen üst sınırı aşıyor.")
 
-    return customer_id, invoice_number.strip(), issue_date, due_date, cleaned_items
+    return customer_id, issue_date, due_date, cleaned_items
+
+
+def next_invoice_number(connection, business_id, issue_date):
+    """Take the next number of the business in the year of ``issue_date``.
+
+    Call it in the write that adds the invoice: a failed write then leaves no gap,
+    and parallel requests wait for each other.
+    """
+    year = issue_date[:4]
+    number = connection.execute("""
+        INSERT INTO invoice_counters (business_id, year, last_number) VALUES (?, ?, 1)
+        ON CONFLICT (business_id, year) DO UPDATE SET last_number = last_number + 1
+        RETURNING last_number
+    """, (business_id, int(year))).fetchone()[0]
+    prefix = connection.execute("SELECT invoice_prefix FROM businesses WHERE id = ?", (business_id,)).fetchone()[0]
+    return f"{prefix}-{year}-{number:03}"
 
 
 @bp.get("/api/invoices")
@@ -293,7 +306,7 @@ def get_invoice(invoice_id):
 @login_required
 def create_invoice():
     try:
-        customer_id, inv_num, issue_date, due_date, items = validate_invoice(request.get_json(silent=True))
+        customer_id, issue_date, due_date, items = validate_invoice(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
             lock_for_write(connection)
@@ -304,14 +317,8 @@ def create_invoice():
             if customer is None:
                 return jsonify(error="Seçilen müşteri bulunamadı."), 404
 
-            # 2. Fatura numarası benzersiz mi?
-            existing = connection.execute("""
-                SELECT 1 FROM invoices WHERE business_id = ? AND invoice_number = ? LIMIT 1
-            """, (business_id, inv_num)).fetchone()
-            if existing:
-                return jsonify(error=f"'{inv_num}' numaralı fatura zaten mevcut."), 409
-
-            # 3. Fatura ve kalemlerini transaction içinde kaydet
+            # 2. Fatura ve kalemlerini transaction içinde kaydet
+            inv_num = next_invoice_number(connection, business_id, issue_date)
             cursor = connection.execute("""
                 INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status)
                 VALUES (?, ?, ?, ?, ?, 'unpaid')
@@ -335,7 +342,7 @@ def create_invoice():
 @login_required
 def update_invoice(invoice_id):
     try:
-        customer_id, inv_num, issue_date, due_date, items = validate_invoice(request.get_json(silent=True))
+        customer_id, issue_date, due_date, items = validate_invoice(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
             lock_for_write(connection)
@@ -361,19 +368,12 @@ def update_invoice(invoice_id):
             if not cust:
                 return jsonify(error="Seçilen müşteri bulunamadı."), 404
 
-            # Fatura no çakışması
-            dup = connection.execute("""
-                SELECT 1 FROM invoices WHERE business_id = ? AND invoice_number = ? AND id != ? LIMIT 1
-            """, (business_id, inv_num, invoice_id)).fetchone()
-            if dup:
-                return jsonify(error=f"'{inv_num}' numaralı başka bir fatura mevcut."), 409
-
-            # Güncelle
+            # Güncelle (numara, düzenleme yılı değişse de aynı kalır)
             connection.execute("""
                 UPDATE invoices 
-                SET customer_id = ?, invoice_number = ?, issue_date = ?, due_date = ?
+                SET customer_id = ?, issue_date = ?, due_date = ?
                 WHERE id = ? AND business_id = ?
-            """, (customer_id, inv_num, issue_date, due_date, invoice_id, business_id))
+            """, (customer_id, issue_date, due_date, invoice_id, business_id))
 
             # Kalemleri güncelle
             connection.execute("DELETE FROM invoice_items WHERE invoice_id = ?", (invoice_id,))
