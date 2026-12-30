@@ -54,6 +54,13 @@ function notify(message) {
 function setCategories(selected) { $("category").replaceChildren(...categories[$("type").value].map(name => new Option(name, name))); if (selected) $("category").value = selected; }
 function openForm(record) { $("transaction-form").reset(); editingId = record?.id || null; $("dialog-title").textContent = record ? "İşlemi düzenle" : "Yeni işlem ekle"; $("type").value = record?.type || "income"; setCategories(record?.category); $("amount").value = record ? (record.cents / 100).toFixed(2) : ""; $("date").value = record?.date || today(); $("description").value = record?.description || ""; $("form-error").textContent = ""; $("transaction-dialog").showModal(); }
 function cell(text, className) { const td = document.createElement("td"); td.textContent = text; if (className) td.className = className; return td; }
+// Dar ekranda satırlar CSS ile karta dönüşür; display değişince tablo anlamı kaybolmasın diye roller açıkça yazılır.
+function prepareCardTable(table) {
+ const labels = [...table.querySelectorAll("thead th")].map(th => th.textContent);
+ for (const [selector, role] of [["thead,tbody", "rowgroup"], ["tr", "row"], ["th", "columnheader"], ["td", "cell"]]) table.querySelectorAll(selector).forEach(element => element.setAttribute("role", role));
+ table.setAttribute("role", "table"); table.classList.add("card-table");
+ for (const row of table.tBodies[0].rows) [...row.cells].forEach((td, index) => td.setAttribute("data-label", labels[index]));
+}
 function render() {
  const query = $("search").value.trim().toLocaleLowerCase("tr-TR"), type = $("type-filter").value, month = $("month-filter").value;
  const visible = records.filter(r => (!type || r.type === type) && (!month || r.date.startsWith(month)) && `${r.description} ${r.category}`.toLocaleLowerCase("tr-TR").includes(query)).sort((a,b) => b.date.localeCompare(a.date));
@@ -251,6 +258,7 @@ function renderInvoices(){
   row.append(actionCell);
   $("invoice-rows").append(row);
  }
+ prepareCardTable($("invoice-rows").closest("table"));
  const hasVisible=visible.length>0; $("invoice-table-wrap").hidden=!hasVisible; $("invoice-empty").hidden=hasVisible;
  const noInvoices=invoices.length===0; $("invoice-empty-title").textContent=noInvoices?"Henüz fatura yok":"Filtreye uygun fatura bulunamadı"; $("invoice-empty-copy").textContent=noInvoices?"İlk faturayı oluşturarak müşteri ve hizmet kalemlerinizi kaydedin.":"Durum veya vade tarihi filtrelerini değiştirmeyi deneyin."; $("invoice-empty-add").hidden=!noInvoices;
 }
@@ -328,7 +336,7 @@ async function openInvoiceDetail(invoiceId){
   body.append(meta); const tableWrap=document.createElement("div"); tableWrap.className="table-wrap invoice-detail-table-wrap"; const table=document.createElement("table"); table.innerHTML="<thead><tr><th>AÇIKLAMA</th><th class=amount-cell>MİKTAR</th><th class=amount-cell>BİRİM FİYAT</th><th class=amount-cell>TOPLAM</th></tr></thead>"; const tbody=document.createElement("tbody");
   const subtotal=invoice.subtotal_cents,vatCents=invoice.vat_cents,vatLabel=`KDV (%${invoice.vat_rate})`;
   for(const item of invoice.items){const row=document.createElement("tr");row.append(cell(item.description),cell(String(item.quantity),"amount-cell"),cell(currency(item.unit_amount_cents),"amount-cell"),cell(currency(item.total_cents),"amount-cell"));tbody.append(row);}
-  table.append(tbody);tableWrap.append(table);body.append(tableWrap);
+  table.append(tbody);prepareCardTable(table);tableWrap.append(table);body.append(tableWrap);
   const totals=document.createElement("div");totals.className="invoice-detail-totals";const addTotal=(label,value,emphasis=false)=>{const line=document.createElement("div");if(emphasis)line.className="invoice-grand-total";const name=document.createElement("span"),amount=document.createElement("strong");name.textContent=label;amount.textContent=currency(value);line.append(name,amount);totals.append(line);};
   addTotal("Ara toplam",subtotal);if(vatCents)addTotal(vatLabel,vatCents);addTotal("Genel toplam",invoice.total_cents,true);addTotal("Toplam tahsilat",invoice.paid_cents);addTotal("Kalan bakiye",invoice.remaining_cents);body.append(totals);
   const historyHeading=document.createElement("h3");historyHeading.className="payment-history-heading";historyHeading.textContent="Tahsilat geçmişi";body.append(historyHeading);

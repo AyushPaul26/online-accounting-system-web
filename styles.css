@@ -2298,3 +2298,139 @@ body.auth-page {
 .donut-canvas canvas {
   display: block;
 }
+
+/* Dar ekranda fatura tabloları: her satır bir kart */
+@media (max-width: 720px) {
+  .card-table,
+  .card-table tbody {
+    display: block;
+    position: relative;
+    min-width: 0;
+    white-space: normal;
+  }
+  .card-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .card-table td,
+  .card-table td:first-child {
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    overflow-wrap: anywhere;
+  }
+  .card-table td::before {
+    color: var(--text-soft);
+    font-size: 12px;
+    font-weight: 400;
+    content: attr(data-label);
+    content: attr(data-label) / ""; /* sütun başlığı zaten okunur, ikinci kez okunmasın */
+  }
+  .invoice-table.card-table {
+    min-width: 0;
+    border-top: 1px solid var(--line);
+  }
+  .invoice-table.card-table tbody tr {
+    display: grid;
+    grid-template:
+      "number status" auto
+      "customer due" auto
+      "total remaining" auto
+      "actions actions" auto / minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px 14px;
+    padding: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .invoice-table.card-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .invoice-table.card-table .invoice-overdue-row {
+    background: #fffafa;
+  }
+  :root[data-theme="dark"] .invoice-table.card-table .invoice-overdue-row {
+    background: #261b1b;
+  }
+  .invoice-table.card-table td {
+    text-align: left;
+  }
+  .invoice-table.card-table td::before {
+    display: block;
+    margin-bottom: 4px;
+  }
+  .invoice-table.card-table td:nth-child(1) {
+    grid-area: number;
+    align-self: center;
+    font-size: 14px;
+  }
+  .invoice-table.card-table td:nth-child(2) {
+    grid-area: customer;
+  }
+  .invoice-table.card-table td:nth-child(3) {
+    grid-area: due;
+  }
+  .invoice-table.card-table td:nth-child(4) {
+    grid-area: total;
+  }
+  .invoice-table.card-table td:nth-child(5) {
+    grid-area: remaining;
+    font-weight: 700;
+  }
+  .invoice-table.card-table td:nth-child(6) {
+    grid-area: status;
+  }
+  .invoice-table.card-table td:nth-child(7) {
+    display: flex;
+    grid-area: actions;
+    gap: 10px;
+  }
+  .invoice-table.card-table td:nth-child(1)::before,
+  .invoice-table.card-table td:nth-child(6)::before,
+  .invoice-table.card-table td:nth-child(7)::before {
+    content: none;
+  }
+  .invoice-table.card-table .row-action {
+    flex: 1;
+    min-height: 40px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+  .invoice-detail-table-wrap {
+    max-height: none;
+  }
+  .invoice-detail-table-wrap .card-table {
+    min-width: 0;
+  }
+  .invoice-detail-table-wrap .card-table tbody tr {
+    display: grid;
+    gap: 8px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .invoice-detail-table-wrap .card-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .invoice-detail-table-wrap .card-table td:first-child {
+    font-weight: 600;
+  }
+  .invoice-detail-table-wrap .card-table td:first-child::before {
+    content: none;
+  }
+  .payment-history-wrap table {
+    min-width: 0;
+  }
+  .payment-history-wrap th,
+  .payment-history-wrap td {
+    padding: 10px 8px;
+  }
+  .payment-history-wrap td:first-child {
+    min-width: 0;
+  }
+}

@@ -152,5 +152,16 @@ class FrontendWiringTests(unittest.TestCase):
                 self.assertIn('<link rel="icon" href="/favicon.svg"', (ROOT / page).read_text(encoding="utf-8"))
 
 
+    def test_invoice_tables_become_cards_without_losing_table_roles(self):
+        self.assertIn('prepareCardTable($("invoice-rows").closest("table"));', APP_JS)
+        self.assertIn("table.append(tbody);prepareCardTable(table);", APP_JS)
+        helper = APP_JS[APP_JS.index("function prepareCardTable(table)"):]
+        helper = helper[:helper.index("\n}")]
+        for role in ("table", "rowgroup", "row", "columnheader", "cell"):
+            with self.subTest(role):
+                self.assertIn(f'"{role}"', helper)
+        self.assertIn(".card-table td::before", STYLES_CSS)
+
+
 if __name__ == "__main__":
     unittest.main()
