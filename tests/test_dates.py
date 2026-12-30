@@ -81,6 +81,23 @@ class TurkeyDateTests(unittest.TestCase):
             zone = server.load_app_timezone()
         self.assertEqual(datetime(2026, 7, 1, tzinfo=zone).utcoffset(), timedelta(hours=3))
 
+    def test_future_payment_is_rejected(self):
+        def pay(day):
+            return self.client.post(f"{self.invoice_url}/payments", json={"amount_cents": 100, "payment_date": day})
+        # Türkiye'de 1 Nisan, UTC'de 31 Mart
+        with freeze(datetime(2026, 3, 31, 21, 30, tzinfo=timezone.utc)):
+            for day in ("2026-04-02", "2099-01-01"):
+                res = pay(day)
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("ileri", res.get_json()["error"])
+            self.assertEqual(self.client.get("/api/transactions").get_json(), [])
+            self.assertEqual(pay("2026-04-01").status_code, 201)
+
+    def test_payment_before_issue_date_is_accepted_as_advance(self):
+        res = self.client.post(f"{self.invoice_url}/payments",
+                               json={"amount_cents": 100, "payment_date": "2026-02-15"})
+        self.assertEqual(res.status_code, 201)
+
 
 if __name__ == "__main__":
     unittest.main()

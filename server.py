@@ -1044,6 +1044,8 @@ def create_invoice_payment(invoice_id):
             raise ValueError
     except (ValueError, TypeError):
         return jsonify(error="Tahsilat tarihi YYYY-AA-GG biçiminde olmalıdır."), 400
+    if payment_date > today_local().isoformat():
+        return jsonify(error="Tahsilat tarihi bugünden ileri olamaz."), 400
 
     business_id = session["business_id"]
     with db() as connection:
