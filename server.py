@@ -293,6 +293,14 @@ def as_customer(row):
     }
 
 
+# ad@alan.uzantı: noktalar başta, sonda veya art arda olamaz; alan adı etiketleri tireyle başlayıp bitemez.
+_EMAIL_LOCAL = r"[\w!#$%&'*+/=?^`{|}~-]+"
+_EMAIL_LABEL = r"[^\W_](?:[\w-]*[^\W_])?"
+EMAIL_PATTERN = re.compile(
+    rf"{_EMAIL_LOCAL}(?:\.{_EMAIL_LOCAL})*@(?:{_EMAIL_LABEL}\.)+[^\W_][\w-]*[^\W_]"
+)
+
+
 def validate_customer(payload):
     if not isinstance(payload, dict):
         raise ValueError("İstek gövdesi geçersiz.")
@@ -306,7 +314,7 @@ def validate_customer(payload):
         if not isinstance(email, str):
             raise ValueError("E-posta adresi metin olmalıdır.")
         cleaned_email = email.strip() or None
-        if cleaned_email and (len(cleaned_email) > 100 or "@" not in cleaned_email or "." not in cleaned_email):
+        if cleaned_email and (len(cleaned_email) > 100 or not EMAIL_PATTERN.fullmatch(cleaned_email)):
             raise ValueError("Geçerli bir e-posta adresi girin.")
     cleaned_phone = None
     if phone is not None and phone != "":

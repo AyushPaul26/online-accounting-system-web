@@ -209,6 +209,20 @@ class CustomerApiTestCase(unittest.TestCase):
             with self.subTest(query):
                 self.assertEqual(self._names("/api/invoices", query, "invoice_number"), expected)
 
+    def test_email_validation(self):
+        self.login(self.biz1_id)
+        valid = ("a@b.co", "ad.soyad+fatura@firma.com.tr", "o'neil@mail-server.net", "x_1@xn--rnek-5qa.com",
+                 "bilgi@örnek.com", "  bosluklu@kenar.com  ")
+        invalid = ("@.", "a b@c.com", "a@b c.com", "@firma.com", "ali@", "ali@firma", "ali@.com", "ali@firma.",
+                   "ali@firma..com", "ali@@firma.com", "ali@x@firma.com", ".ali@firma.com", "ali.@firma.com",
+                   "a..b@firma.com", "ali@-firma.com", "ali@firma-.com", "ali@firma.c", "a\n@firma.com",
+                   "a@" + "b" * 100 + ".com")
+        for expected, addresses in ((201, valid), (400, invalid)):
+            for email in addresses:
+                with self.subTest(email=email):
+                    res = self.client.post("/api/customers", json={"name": "Test", "email": email})
+                    self.assertEqual(res.status_code, expected)
+
 
 if __name__ == "__main__":
     unittest.main()

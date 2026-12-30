@@ -215,7 +215,7 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 Tekil müşteri bilgisini döner (`200 OK` veya `404 Not Found`).
 
 ### `POST /api/customers`
-Yeni müşteri oluşturur.
+Yeni müşteri oluşturur. `email` isteğe bağlıdır; verilirse `ad@alan.uzantı` biçiminde ve boşluksuz olmalıdır, aksi halde `400` döner.
 - **İstek Gövdesi:**
   ```json
   {
