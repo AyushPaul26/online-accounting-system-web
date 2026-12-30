@@ -1,37 +1,41 @@
 """Automated tests for the demo seed script (database/seed_demo.py)."""
 
+import contextlib
+import io
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from database import seed_demo
+from database.init_db import hash_password
 from database.seed_demo import seed_demo_data
 import server
+from tests.helpers import sign_in
 
 
 class SeedDemoTestCase(unittest.TestCase):
     def setUp(self):
-        self.temp_db_fd, self.temp_db_path = tempfile.mkstemp(suffix=".db")
-        os.close(self.temp_db_fd)
+        # Yedek, veritabanının yanına yazılır; ikisi de geçici klasörde kalır.
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.temp_db_path = os.path.join(self.tmp.name, "hesap.db")
         server.DB_PATH = Path(self.temp_db_path)
         server.app.config["TESTING"] = True
         self.client = server.app.test_client()
 
     def tearDown(self):
-        try:
-            if os.path.exists(self.temp_db_path):
-                os.remove(self.temp_db_path)
-        except OSError:
-            pass
+        self.tmp.cleanup()
 
     def test_seed_demo_populates_all_modules_and_is_idempotent(self):
         """Seed scripti tüm tabloları doldurmalı ve tekrar çalıştırıldığında verileri temizleyip kurmalı."""
-        stats1 = seed_demo_data(Path(self.temp_db_path), reset=True)
+        stats1 = seed_demo_data(Path(self.temp_db_path))
         self.assertEqual(stats1["customers"], 6)
         self.assertEqual(stats1["invoices"], 6)
         self.assertGreaterEqual(stats1["transactions"], 70)
@@ -43,9 +47,7 @@ class SeedDemoTestCase(unittest.TestCase):
         self.assertEqual(stats2["transactions"], stats1["transactions"])
 
         # Oturum açıp Dashboard API'den tüm 12 ayın dolu geldiğini doğrula
-        with self.client.session_transaction() as sess:
-            sess["business_id"] = stats2["business_id"]
-            sess["username"] = "user"
+        sign_in(self.client, stats2["business_id"])
 
         res = self.client.get("/api/dashboard/summary")
         self.assertEqual(res.status_code, 200)
@@ -53,6 +55,109 @@ class SeedDemoTestCase(unittest.TestCase):
         self.assertEqual(len(data["charts"]["monthly_series"]), 12)
         self.assertTrue(all(m["income_cents"] > 0 for m in data["charts"]["monthly_series"]))
         self.assertGreater(data["cards"]["pending_receivables_cents"], 0)
+
+
+class SeedSafetyTests(unittest.TestCase):
+    """Demo scripti mevcut kayıtları habersiz veya yedeksiz silmemeli (#45)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.db_path = Path(self.tmp.name) / "hesap.db"
+
+    def execute(self, sql, params=(), path=None):
+        with contextlib.closing(sqlite3.connect(path or self.db_path)) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            rows = conn.execute(sql, params).fetchall()
+            conn.commit()
+            return rows
+
+    def snapshot(self, path=None):
+        tables = ("businesses", "users", "customers", "invoices", "invoice_items", "invoice_payments", "transactions")
+        return {table: self.execute(f"SELECT * FROM {table} ORDER BY id", path=path) for table in tables}
+
+    def backups(self):
+        return sorted((self.db_path.parent / "backups").glob("*.db"))
+
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(seed_demo, "DB_PATH", self.db_path), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = seed_demo.main(args)
+        return code, out.getvalue() + err.getvalue()
+
+    def test_second_run_without_reset_changes_nothing(self):
+        self.assertEqual(self.run_cli()[0], 0)
+        self.execute("INSERT INTO customers (business_id, name) SELECT id, 'Gerçek Müşteri' FROM businesses")
+        before = self.snapshot()
+        code, output = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn("--reset", output)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.backups(), [])
+
+    def test_a_single_record_of_any_kind_is_enough_to_stop(self):
+        inserts = {
+            "customers": "INSERT INTO customers (business_id, name) SELECT id, 'M' FROM businesses",
+            "transactions": "INSERT INTO transactions (business_id, category_id, type, amount_cents, "
+                            "transaction_date, description) SELECT business_id, id, type, 100, '2026-01-01', 'X' "
+                            "FROM categories LIMIT 1",
+        }
+        for table, sql in inserts.items():
+            with self.subTest(table):
+                self.db_path = Path(self.tmp.name) / f"{table}.db"
+                seed_demo_data(self.db_path)
+                for name in ("invoice_payments", "invoices", "customers", "transactions"):
+                    self.execute(f"DELETE FROM {name}")
+                self.execute(sql)
+                with self.assertRaises(seed_demo.SeedError):
+                    seed_demo_data(self.db_path)
+                self.assertEqual(self.execute(f"SELECT COUNT(*) FROM {table}"), [(1,)])
+
+    def test_reset_backs_up_the_database_before_deleting(self):
+        self.run_cli()
+        self.execute("INSERT INTO customers (business_id, name) SELECT id, 'Gerçek Müşteri' FROM businesses")
+        before = self.snapshot()
+        code, output = self.run_cli("--reset")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.execute("SELECT COUNT(*) FROM customers"), [(6,)])
+        (backup,) = self.backups()
+        self.assertIn(str(backup), output)
+        self.assertEqual(self.snapshot(path=backup), before)
+
+    def test_nothing_is_deleted_when_the_backup_fails(self):
+        self.run_cli()
+        before = self.snapshot()
+        with patch.object(seed_demo, "backup_database", side_effect=OSError("disk dolu")):
+            code, _ = self.run_cli("--reset")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.snapshot(), before)
+
+    def add_account(self, username, password):
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            conn.executescript(seed_demo.SCHEMA_PATH.read_text(encoding="utf-8"))
+            business_id = conn.execute("INSERT INTO businesses (name) VALUES (?)", (username,)).lastrowid
+            conn.execute("INSERT INTO users (username, password_hash, business_id) VALUES (?, ?, ?)",
+                         (username, hash_password(password), business_id))
+            conn.execute("INSERT INTO customers (business_id, name) VALUES (?, 'Gerçek Müşteri')", (business_id,))
+            conn.commit()
+        return business_id
+
+    def test_real_accounts_are_untouched_and_demo_gets_its_own_business(self):
+        real_id = self.add_account("gercek", "guclu_sifre_1")
+        for args in ((), ("--reset",)):
+            self.assertEqual(self.run_cli(*args)[0], 0)
+            self.assertEqual(
+                self.execute("SELECT name FROM customers WHERE business_id = ?", (real_id,)), [("Gerçek Müşteri",)])
+            self.assertEqual(self.execute("SELECT COUNT(*) FROM transactions WHERE business_id = ?", (real_id,)), [(0,)])
+
+    def test_personal_account_named_like_the_demo_user_is_never_reset(self):
+        self.add_account("user", "guclu_sifre_1")
+        before = self.snapshot()
+        code, output = self.run_cli("--reset")
+        self.assertEqual(code, 1)
+        self.assertIn("demo", output)
+        self.assertEqual(self.snapshot(), before)
 
 
 if __name__ == "__main__":

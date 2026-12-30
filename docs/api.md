@@ -34,6 +34,7 @@ erDiagram
         TEXT username UK
         TEXT password_hash
         INTEGER business_id FK
+        TEXT session_key
         TEXT created_at
     }
     categories {
@@ -92,7 +93,7 @@ erDiagram
 
 - **Temel Adres (Base URL):** `http://127.0.0.1:5500`
 - **Veri Biçimi:** İstek ve yanıt gövdeleri `Content-Type: application/json` biçimindedir.
-- **Kimlik Doğrulama:** `/api/auth/*` dışındaki tüm uçlar aktif Flask oturumu (`session["business_id"]`) gerektirir. Oturum yoksa `401 Unauthorized` döner:
+- **Kimlik Doğrulama:** `/api/auth/*` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. hesap silinmişse) oturum temizlenir ve `401 Unauthorized` döner:
   ```json
   { "error": "Oturum açmanız gerekiyor." }
   ```
@@ -123,6 +124,8 @@ Yeni kullanıcı ve işletme hesabı oluşturur, varsayılan gelir/gider kategor
 Mevcut kullanıcı ile oturum açar.
 - **İstek Gövdesi:** `{"username": "user", "password": "user"}`
 - **Başarılı Yanıt (`200 OK`):** `{"username": "user"}`
+- **Demo Hesabı (`403 Forbidden`):** `HESAP_HTTPS=1` iken varsayılan demo şifresiyle giriş engellenir.
+- **Çok Fazla Hatalı Deneme (`429 Too Many Requests`):** `Retry-After` başlığıyla döner.
 
 ### `POST /api/auth/logout`
 Aktif oturumu sonlandırır.
@@ -444,3 +447,5 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 | `GET` | `/api/reports/invoices/export` | `text/csv` (UTF-8 BOM) | Tüm fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. |
 | `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. |
 | `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu PDF olarak indirir. |
+
+CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.

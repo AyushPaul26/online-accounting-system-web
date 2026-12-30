@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL COLLATE NOCASE UNIQUE,
     password_hash TEXT NOT NULL,
     business_id INTEGER NOT NULL UNIQUE REFERENCES businesses(id) ON DELETE CASCADE,
+    session_key TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))), -- oturum çerezini bu kullanıcıya bağlar
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

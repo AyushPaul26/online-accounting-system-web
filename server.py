@@ -1,6 +1,5 @@
 """Local Flask API for the Hesap income and expense screen."""
 
-from collections import defaultdict
 import csv
 from datetime import date
 from functools import wraps
@@ -11,11 +10,13 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import threading
 import time
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
+from werkzeug.middleware.proxy_fix import ProxyFix
 
-from database.init_db import migrate_schema
+from database.init_db import DEMO_PASSWORD, check_password, migrate_schema
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -89,6 +90,7 @@ load_dotenv()
 app = Flask(__name__, static_folder=None)
 app.secret_key = load_secret_key()
 app.config.update(
+    HTTPS_MODE=os.environ.get("HESAP_HTTPS", "0") == "1",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("HESAP_HTTPS", "0") == "1",
@@ -109,34 +111,100 @@ INVOICE_AMOUNTS_SQL = (
 )
 
 AUTH_RATE_LIMIT_MAX_ATTEMPTS = 10
+AUTH_RATE_LIMIT_MAX_PER_ADDRESS = 50  # bir adresin bütün kullanıcı adlarındaki toplam hatalı girişi
 AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
-_AUTH_ATTEMPTS = defaultdict(list)
+_AUTH_ATTEMPTS = {}
+_AUTH_LOCK = threading.Lock()
+
+
+def trusted_proxy_count(environ=None):
+    """Number of reverse proxies in front of the app (0: ignore X-Forwarded-For)."""
+    value = (os.environ if environ is None else environ).get("HESAP_PROXY_COUNT", "").strip() or "0"
+    if not re.fullmatch(r"[0-9]{1,2}", value):
+        raise RuntimeError("HESAP_PROXY_COUNT 0 veya daha büyük bir tam sayı olmalıdır.")
+    return int(value)
+
+
+def trust_proxies(count):
+    """Take the visitor address from the last ``count`` X-Forwarded-For entries."""
+    if count:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=count, x_proto=0, x_host=0)
+
+
+trust_proxies(trusted_proxy_count())
 
 
 def clear_rate_limits():
     """Clear in-memory rate-limit counters (used by tests)."""
-    _AUTH_ATTEMPTS.clear()
+    with _AUTH_LOCK:
+        _AUTH_ATTEMPTS.clear()
+
+
+def _auth_limits():
+    """Return the (counter key, limit) pairs that apply to the current request."""
+    address = request.remote_addr or "127.0.0.1"
+    if request.endpoint != "login":
+        return [((request.endpoint, address), AUTH_RATE_LIMIT_MAX_ATTEMPTS)]
+    data = request.get_json(silent=True)
+    username = data.get("username") if isinstance(data, dict) else None
+    username = username.strip().lower()[:40] if isinstance(username, str) else ""
+    return [
+        (("login", address, username), AUTH_RATE_LIMIT_MAX_ATTEMPTS),
+        (("login", address), AUTH_RATE_LIMIT_MAX_PER_ADDRESS),
+    ]
 
 
 def rate_limit_auth(function):
-    """Sliding-window brute-force protection for authentication endpoints."""
+    """Sliding-window brute-force protection for authentication endpoints.
+
+    Every attempt is counted before it runs, so parallel guesses cannot slip
+    through; a successful login is then taken back out of the count.
+    Registrations always count, because mass sign-ups are successful requests.
+    """
     @wraps(function)
     def wrapped(*args, **kwargs):
-        client_ip = request.remote_addr or "127.0.0.1"
-        key = f"{client_ip}:{request.endpoint}"
         now = time.monotonic()
         cutoff = now - AUTH_RATE_LIMIT_WINDOW_SECONDS
-        history = [ts for ts in _AUTH_ATTEMPTS[key] if ts > cutoff]
-        if len(history) >= AUTH_RATE_LIMIT_MAX_ATTEMPTS:
-            _AUTH_ATTEMPTS[key] = history
+        limits = _auth_limits()
+        with _AUTH_LOCK:
+            for key in list(_AUTH_ATTEMPTS):
+                recent = [ts for ts in _AUTH_ATTEMPTS[key] if ts > cutoff]
+                if recent:
+                    _AUTH_ATTEMPTS[key] = recent
+                else:
+                    del _AUTH_ATTEMPTS[key]
+            blocked = any(len(_AUTH_ATTEMPTS.get(key, ())) >= limit for key, limit in limits)
+            if not blocked:
+                for key, _ in limits:
+                    _AUTH_ATTEMPTS.setdefault(key, []).append(now)
+        if blocked:
             resp = jsonify(error="Çok fazla deneme yapıldı. Lütfen 1 dakika bekleyip tekrar deneyin.")
             resp.status_code = 429
             resp.headers["Retry-After"] = str(AUTH_RATE_LIMIT_WINDOW_SECONDS)
             return resp
-        history.append(now)
-        _AUTH_ATTEMPTS[key] = history
-        return function(*args, **kwargs)
+        response = app.make_response(function(*args, **kwargs))
+        if request.endpoint == "login" and response.status_code < 400:
+            with _AUTH_LOCK:
+                for key, _ in limits:
+                    history = _AUTH_ATTEMPTS.get(key, [])
+                    if now in history:
+                        history.remove(now)
+                    if not history:
+                        _AUTH_ATTEMPTS.pop(key, None)
+        return response
     return wrapped
+
+
+# Bütün script ve stiller kendi dosyalarımızdan gelir; satır içi kod çalışmaz.
+CONTENT_SECURITY_POLICY = "; ".join((
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+))
 
 
 @app.after_request
@@ -144,13 +212,40 @@ def apply_security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+    if app.config["HTTPS_MODE"]:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
+
+
+def start_session(user):
+    """Bind the cookie to one specific user row, not just to reusable numeric ids."""
+    session.clear()
+    for field in ("user_id", "username", "business_id", "session_key"):
+        session[field] = user[field]
+
+
+def has_valid_session():
+    """True when the cookie still matches the user and business in the database.
+
+    SQLite can hand out a deleted id again, so ids alone do not prove identity;
+    the random ``users.session_key`` does.
+    """
+    user_id, business_id, session_key = (session.get(k) for k in ("user_id", "business_id", "session_key"))
+    if not user_id or not business_id or not isinstance(session_key, str) or not session_key:
+        return False
+    with db() as connection:
+        user = connection.execute(
+            "SELECT session_key FROM users WHERE id = ? AND business_id = ?", (user_id, business_id)
+        ).fetchone()
+    return user is not None and secrets.compare_digest(user["session_key"].encode(), session_key.encode())
 
 
 def login_required(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
-        if "business_id" not in session:
+        if not has_valid_session():
+            session.clear()
             return jsonify(error="Oturum açmanız gerekiyor."), 401
         return function(*args, **kwargs)
     return wrapped
@@ -172,17 +267,6 @@ def hash_password(password):
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 260_000).hex()
     return f"pbkdf2_sha256$260000${salt}${digest}"
-
-
-def check_password(password_hash, password):
-    try:
-        algorithm, rounds, salt, expected = password_hash.split("$", 3)
-        if algorithm != "pbkdf2_sha256":
-            return False
-        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), int(rounds)).hex()
-        return secrets.compare_digest(actual, expected)
-    except (ValueError, TypeError):
-        return False
 
 
 def db():
@@ -390,14 +474,14 @@ def category_id(connection, business_id, kind, category):
 
 @app.get("/")
 def index():
-    if "business_id" not in session:
+    if not has_valid_session():
         return redirect("/giris")
     return send_from_directory(ROOT, "index.html")
 
 
 @app.get("/giris")
 def login_page():
-    if "business_id" in session:
+    if has_valid_session():
         return redirect("/")
     return send_from_directory(ROOT, "login.html")
 
@@ -412,15 +496,14 @@ def login():
         return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
     with db() as connection:
         user = connection.execute(
-            "SELECT id, username, password_hash, business_id FROM users WHERE username=?",
+            "SELECT id AS user_id, username, password_hash, business_id, session_key FROM users WHERE username=?",
             (username.strip(),),
         ).fetchone()
     if not user or not check_password(user["password_hash"], password):
         return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
-    session.clear()
-    session["user_id"] = user["id"]
-    session["username"] = user["username"]
-    session["business_id"] = user["business_id"]
+    if app.config["HTTPS_MODE"] and password == DEMO_PASSWORD:
+        return jsonify(error="Varsayılan şifreli demo hesabı üretim modunda kullanılamaz."), 403
+    start_session(user)
     return jsonify(username=user["username"])
 
 
@@ -441,15 +524,17 @@ def register():
             cursor = connection.execute("INSERT INTO businesses (name) VALUES (?)", (f"{username} işletmesi",))
             business_id = cursor.lastrowid
             connection.execute(
-                "INSERT INTO users (username, password_hash, business_id) VALUES (?, ?, ?)",
-                (username, hash_password(password), business_id),
+                "INSERT INTO users (username, password_hash, business_id, session_key) VALUES (?, ?, ?, ?)",
+                (username, hash_password(password), business_id, secrets.token_hex(16)),
             )
             starter_categories(connection, business_id)
-            user_id = connection.execute("SELECT id FROM users WHERE business_id=?", (business_id,)).fetchone()["id"]
+            user = connection.execute(
+                "SELECT id AS user_id, username, business_id, session_key FROM users WHERE business_id=?",
+                (business_id,),
+            ).fetchone()
     except sqlite3.IntegrityError:
         return jsonify(error="Bu kullanıcı adı zaten kullanılıyor."), 409
-    session.clear()
-    session["user_id"], session["username"], session["business_id"] = user_id, username, business_id
+    start_session(user)
     return jsonify(username=username, message="Kayıt başarılı. Hesabınız açılıyor…"), 201
 
 
@@ -478,6 +563,11 @@ def styles():
 @app.get("/app.js")
 def script():
     return send_from_directory(ROOT, "app.js")
+
+
+@app.get("/login.js")
+def login_script():
+    return send_from_directory(ROOT, "login.js")
 
 
 @app.get("/vendor/chart.umd.js")
@@ -1589,6 +1679,13 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
     return buf.getvalue()
 
 
+def csv_text(value):
+    """Neutralize user text that Excel would otherwise run as a formula (CSV injection)."""
+    if value[:1] in ("\t", "\r", "\n") or value.lstrip()[:1] in tuple("=+-@＝＋－＠"):
+        return "'" + value
+    return value
+
+
 @app.get("/api/reports/transactions/export")
 @login_required
 def export_transactions_csv():
@@ -1622,7 +1719,7 @@ def export_transactions_csv():
     for r in rows:
         type_label = "Gelir" if r["type"] == "income" else "Gider"
         amount_tl = f"{r['amount_cents'] / 100:.2f}".replace(".", ",")
-        writer.writerow([r["transaction_date"], type_label, r["category"], r["description"], amount_tl])
+        writer.writerow([r["transaction_date"], type_label, csv_text(r["category"]), csv_text(r["description"]), amount_tl])
 
     csv_data = "\ufeff" + output.getvalue()
     filename = f"hesap_islemler_{date.today().isoformat()}.csv"
@@ -1676,7 +1773,7 @@ def export_invoices_csv():
         st = status_labels.get(r["status"], r["status"])
 
         writer.writerow([
-            r["invoice_number"], r["customer_name"], r["issue_date"], r["due_date"],
+            csv_text(r["invoice_number"]), csv_text(r["customer_name"]), r["issue_date"], r["due_date"],
             st, total_tl, paid_tl, rem_tl
         ])
 

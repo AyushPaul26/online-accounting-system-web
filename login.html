@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
- <title>Giriş yap — Hesap</title><script>try{if(localStorage.getItem("hesap.theme")==="dark")document.documentElement.setAttribute("data-theme","dark")}catch(e){}</script><link rel="stylesheet" href="styles.css">
+ <title>Giriş yap — Hesap</title><script src="/login.js"></script><link rel="stylesheet" href="styles.css">
 </head>
 <body class="auth-page">
  <main class="auth-card">
@@ -18,11 +18,5 @@
   </form>
   <p class="auth-switch"><span id="switch-copy">Hesabınız yok mu?</span> <button id="switch-mode" type="button">Hesap oluştur</button></p>
  </main>
- <script>
- const form=document.getElementById('auth-form'), message=document.getElementById('auth-message'), password=document.getElementById('password'), submit=document.getElementById('auth-submit'); let registering=false;
- document.getElementById('switch-mode').addEventListener('click',()=>{registering=!registering;document.getElementById('auth-title').textContent=registering?'Yeni hesap oluştur':'Hesabınıza giriş yapın';document.getElementById('auth-subtitle').textContent=registering?'Yeni hesabınız için bir kullanıcı adı ve şifre belirleyin.':'Gelir ve giderlerinizi yönetmek için oturum açın.';submit.textContent=registering?'Hesap oluştur':'Giriş yap';document.getElementById('switch-copy').textContent=registering?'Zaten hesabınız var mı?':'Hesabınız yok mu?';document.getElementById('switch-mode').textContent=registering?'Giriş yap':'Hesap oluştur';password.autocomplete=registering?'new-password':'current-password';password.minLength=registering?8:4;document.getElementById('password-hint').hidden=!registering;message.textContent='';message.classList.remove('is-success');});
- const toggle=document.getElementById('password-toggle');toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Gizle':'Göster';toggle.setAttribute('aria-label',show?'Şifreyi gizle':'Şifreyi göster');toggle.setAttribute('aria-pressed',String(show));});
- form.addEventListener('submit',async event=>{event.preventDefault();message.textContent='';submit.disabled=true;try{const response=await fetch(registering?'/api/auth/register':'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('username').value,password:password.value})});const data=await response.json();if(!response.ok)throw new Error(data.error||'İşlem tamamlanamadı.');if(registering){message.classList.add('is-success');message.textContent=data.message;setTimeout(()=>location.replace('/#dashboard'),900);}else{location.replace('/#dashboard');}}catch(error){message.classList.remove('is-success');message.textContent=error.message;submit.disabled=false;}});
- </script>
 </body>
 </html>

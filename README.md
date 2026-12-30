@@ -15,7 +15,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Fatura tahsilatı (`invoice_payments`) girildiğinde otomatik olarak gelir (`income`) hareketi oluşturma.
 - **Chart.js** grafikleri (sütun, çizgi, halka) için 12 aylık gelir/gider/kâr-zarar serisi ve kategori bazlı gider dağılımı analitik API'si. Grafikler açık/koyu temaya göre yeniden renklenir.
 - Gelir-gider ve fatura listelerini Microsoft Excel uyumlu CSV (UTF-8 BOM) ve A4 PDF formatında dışa aktarma.
-- Sunum ve geliştirme için tek komutla 12 aylık zengin demo verisi yükleme (`database/seed_demo.py`).
+- Sunum ve geliştirme için tek komutla demo hesabı ve 12 aylık zengin demo verisi yükleme (`database/seed_demo.py`).
 - Tercihi tarayıcıda hatırlanan açık ve koyu tema, mobil uyumlu arayüz.
 
 ## Teknolojiler
@@ -40,11 +40,15 @@ python database/init_db.py
 python server.py
 ```
 
-Sunum veya geliştirme ortamında tüm tabloları ve 12 aylık örnek verileri doldurmak için:
+`init_db.py` yalnızca tabloları kurar; hesap oluşturmaz. Giriş ekranındaki **Hesap oluştur** seçeneğiyle kendi hesabınızı açın.
+
+Sunum veya geliştirme ortamında demo hesabını ve 12 aylık örnek verileri yüklemek için:
 
 ```powershell
 python database/seed_demo.py
 ```
+
+> **Uyarı:** Demo işletmesinde kayıt varsa komut hiçbir şeyi değiştirmeden durur. `python database/seed_demo.py --reset` ise demo işletmesinin **bütün müşteri, fatura, tahsilat ve işlemlerini siler** ve örnek veriyi yeniden yükler. Silmeden önce veritabanının tam kopyası `database/backups/` klasörüne alınır (bu klasör Git'e eklenmez). Geri dönmek için sunucuyu durdurup yedeği `database/hesap.db` üzerine kopyalayın. Diğer hesapların kayıtlarına dokunulmaz.
 
 Tarayıcıda [http://127.0.0.1:5500](http://127.0.0.1:5500) adresini açın. Uygulamayı `python -m http.server` veya Live Server ile başlatmayın; arayüzün kayıt API'si Flask sunucusu üzerinden çalışır.
 
@@ -55,9 +59,14 @@ Sunucu, proje klasöründeki `.env` dosyasını (varsa) açılışta otomatik ok
 | Değişken | Açıklama |
 | --- | --- |
 | `HESAP_SECRET_KEY` | Oturum çerezlerini imzalayan gizli anahtar. Üretimde zorunludur. |
-| `HESAP_HTTPS` | `1` ise üretim modu: `Secure` çerez, hata ayıklayıcı kapalı ve `HESAP_SECRET_KEY` zorunlu. |
+| `HESAP_HTTPS` | `1` ise üretim modu: `Secure` çerez, hata ayıklayıcı kapalı, demo hesabıyla giriş engelli, HSTS başlığı açık ve `HESAP_SECRET_KEY` zorunlu. |
+| `HESAP_PROXY_COUNT` | Uygulamanın önündeki güvenilen ters proxy sayısı. Varsayılan `0`: `X-Forwarded-For` başlığı yok sayılır. |
 
 `HESAP_SECRET_KEY` tanımlı değilse (yalnızca geliştirme) sunucu rastgele bir anahtar üretir ve `database/.secret_key` dosyasına kaydeder; böylece sunucu yeniden başladığında oturumlar düşmez. Kodda sabit bir varsayılan anahtar yoktur. Rastgele anahtar üretmek için: `python -c "import secrets; print(secrets.token_hex(32))"`
+
+Bir adresten aynı kullanıcı adına 1 dakikada 10, bütün kullanıcı adlarına toplam 50 hatalı giriş yapılırsa yeni denemeler `429` alır; başarılı girişler sayılmaz. Kayıt isteklerinde sınır adres başına dakikada 10'dur. Uygulama bir proxy arkasındaysa `HESAP_PROXY_COUNT` değerini ayarlayın; yoksa bütün ziyaretçiler aynı adresten geliyor görünür. Sayaçlar bellekte tutulur: sunucu yeniden başlayınca sıfırlanır ve birden çok sunucu işlemi arasında paylaşılmaz.
+
+Yanıtlarda `Content-Security-Policy` başlığı gönderilir: tarayıcı yalnızca uygulamanın kendi script ve stil dosyalarını çalıştırır. Bu yüzden HTML'e satır içi `<script>`, `<style>`, `style="..."` veya `onclick="..."` eklemeyin; çalışmazlar. `HESAP_HTTPS=1` iken `Strict-Transport-Security` başlığı da (1 yıl) gönderilir.
 
 ## Veritabanı güncellemeleri
 
@@ -73,10 +82,12 @@ python -m unittest discover tests -v
 
 ## Hesaplar
 
-İlk veritabanı kurulumu ve demo veri scripti bir geliştirme hesabı oluşturur:
+Kurulum hazır hesap açmaz. Yalnızca demo veri scripti (`database/seed_demo.py`) bir geliştirme hesabı oluşturur:
 
 - Kullanıcı adı: `user`
 - Şifre: `user`
+
+Bu şifre herkesçe bilinir; bu yüzden `HESAP_HTTPS=1` iken bu hesapla giriş engellenir. Eski sürümün `init_db.py` ile açtığı `user` hesabı silinmez, ama aynı kural ona da uygulanır. Uygulamada şifre değiştirme ekranı olmadığından, gerçek kayıtlarınız için kendi hesabınızı açın.
 
 Giriş ekranındaki **Hesap oluştur** seçeneğiyle yeni hesap açılabilir. Kullanıcı adı 3–40 karakter uzunluğunda olmalı ve İngilizce harf, sayı ya da alt çizgi içermelidir. Yeni hesap şifresi en az 8 karakter olmalıdır.
 
@@ -85,7 +96,7 @@ Giriş ekranındaki **Hesap oluştur** seçeneğiyle yeni hesap açılabilir. Ku
 ```text
 online-accounting-system-web/
 ├── database/
-│   ├── init_db.py           # SQLite veritabanını ve başlangıç kayıtlarını hazırlar
+│   ├── init_db.py           # SQLite tablolarını kurar ve günceller (hesap oluşturmaz)
 │   ├── seed_demo.py         # Sunum ve test için 12 aylık örnek veri yükleyici
 │   └── schema.sql           # İlişkisel tablo tanımları (8 tablo)
 ├── docs/
@@ -98,6 +109,7 @@ online-accounting-system-web/
 ├── app.js                   # Arayüz davranışı ve API çağrıları
 ├── index.html               # Gelir-gider ve muhasebe ekranı
 ├── login.html               # Giriş ve kayıt ekranı
+├── login.js                 # Giriş ve kayıt ekranının davranışı
 ├── server.py                # Flask uygulaması ve tüm REST API uçları
 ├── styles.css               # Açık/koyu tema ve duyarlı stiller
 └── requirements.txt         # Python bağımlılıkları (Flask, ReportLab)

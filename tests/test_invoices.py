@@ -11,6 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 import server
+from tests.helpers import sign_in
 from database.init_db import hash_password
 
 
@@ -56,9 +57,7 @@ class InvoiceApiTestCase(unittest.TestCase):
             pass
 
     def login(self):
-        with self.client.session_transaction() as sess:
-            sess["business_id"] = self.biz_id
-            sess["username"] = "testuser"
+        sign_in(self.client, self.biz_id)
 
     def test_unauthorized_access(self):
         """Oturumsuz fatura istekleri 401 Unauthorized dönmeli."""
