@@ -93,6 +93,7 @@ online-accounting-system-web/
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
 ├── tests/                   # Otomatik birim ve entegrasyon testleri
 ├── vendor/
+│   ├── fonts/               # DejaVu Sans 2.37 (PDF'lere gömülür) ve lisansı
 │   ├── chart.umd.js         # Chart.js 4.5.1 (yerel kopya, CDN gerekmez)
 │   └── LICENSE-chartjs.md   # Chart.js MIT lisansı
 ├── app.js                   # Arayüz davranışı ve API çağrıları

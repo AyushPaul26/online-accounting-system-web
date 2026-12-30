@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import unquote
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -13,6 +14,31 @@ sys.path.insert(0, str(ROOT_DIR))
 
 import server
 from database.init_db import hash_password
+
+
+class RecordingCanvas(server.canvas.Canvas):
+    """Real PDF canvas that also remembers what was written where."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.texts = []  # (sayfa, sol, y, sağ, metin)
+        RecordingCanvas.last = self
+
+    def _record(self, left, y, text):
+        width = self.stringWidth(text, self._fontname, self._fontsize)
+        self.texts.append((self.getPageNumber(), left, y, left + width, text))
+        return width
+
+    def drawString(self, x, y, text, *args, **kwargs):
+        self._record(x, y, text)
+        super().drawString(x, y, text, *args, **kwargs)
+
+    def drawRightString(self, x, y, text, *args, **kwargs):
+        self._record(x - self.stringWidth(text, self._fontname, self._fontsize), y, text)
+        super().drawRightString(x, y, text, *args, **kwargs)
+
+    def on_page(self, page):
+        return [t[4] for t in self.texts if t[0] == page]
 
 
 class ReportsExportApiTestCase(unittest.TestCase):
@@ -179,6 +205,63 @@ class ReportsExportApiTestCase(unittest.TestCase):
         res = self.client.get(f"/api/reports/invoices/{invoice['id']}/pdf")
         self.assertEqual(res.status_code, 200)
         self.assertIn('filename="fatura_ESKI__1.pdf"', res.headers["Content-Disposition"])
+
+    def render_pdf(self, url):
+        """Return the raw PDF and the canvas that recorded its texts."""
+        with mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
+            res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data.startswith(b"%PDF-"))
+        return res.data, RecordingCanvas.last
+
+    def assert_no_overlap(self, drawn):
+        """Texts on the same line must not touch and must stay inside the page."""
+        lines = {}
+        for page, left, y, right, text in drawn.texts:
+            if text:
+                lines.setdefault((page, round(y, 1)), []).append((left, right, text))
+        for entries in lines.values():
+            entries.sort()
+            self.assertGreaterEqual(entries[0][0], 30, entries[0])
+            self.assertLessEqual(entries[-1][1], 566, entries[-1])
+            for before, after in zip(entries, entries[1:]):
+                self.assertLess(before[1], after[0], (before[2], after[2]))
+
+    def test_invoice_pdf_keeps_turkish_letters(self):
+        self.login()
+        invoice = self.create_invoice(
+            "ŞĞİ-9", [{"description": "Şişli ofis ığdır çözümü", "quantity": 1, "unit_amount_cents": 10000}],
+            customer_name="Ağrı Çiğ Köfte İşletmesi", vat_rate=20).get_json()
+        data, drawn = self.render_pdf(f"/api/reports/invoices/{invoice['id']}/pdf")
+        texts = drawn.on_page(1)
+        for expected in ("Kuzey Bilişim A.Ş.", "Ağrı Çiğ Köfte İşletmesi", "No: ŞĞİ-9", "Şişli ofis ığdır çözümü",
+                         "MÜŞTERİ:", "Düzenleme Tarihi:", "ÖDENMEDİ", "AÇIKLAMA", "MİKTAR", "BİRİM FİYAT",
+                         "TAHSİL EDİLEN:", "KALAN BAKİYE:"):
+            self.assertIn(expected, texts)
+        self.assertIn(b"DejaVuSans", data)
+        self.assertNotIn(b"Helvetica", data)
+        self.assert_no_overlap(drawn)
+
+    def test_summary_pdf_keeps_turkish_letters(self):
+        self.login()
+        self.create_invoice("ŞĞİ-9", customer_name="W" * 100)
+        self.client.post("/api/transactions", json={
+            "type": "expense", "cents": 99_999_999_999, "date": "2026-11-05",
+            "category": "Ulaşım", "description": "Şişli–Iğdır yolculuğu " + "W" * 100})
+        data, drawn = self.render_pdf("/api/reports/summary/pdf?year=2026&month=11")
+        texts = [t[4] for t in drawn.texts]
+        for expected in ("Mali Durum Özet Raporu", "Kasım 2026", "DÖNEM MALİ GÖSTERGELERİ", "Toplam Ödenen Gider",
+                         "AYLIK GELİR / GİDER (2026)", "Ağustos", "Ulaşım", "ŞĞİ-9",
+                         "GİDERLERİN KATEGORİ DAĞILIMI (Kasım 2026)", "SON İŞLEMLER (Kasım 2026)",
+                         "TAHSİLAT BEKLEYEN FATURALAR", "MÜŞTERİ"):
+            self.assertIn(expected, texts)
+        self.assertTrue(any(t.startswith("Şişli–Iğdır yolculuğu W") and t.endswith("…") for t in texts))
+        self.assertNotIn(b"Helvetica", data)
+        self.assert_no_overlap(drawn)
+
+    def test_pdf_fonts_are_bundled_with_their_license(self):
+        for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "LICENSE-dejavu.txt"):
+            self.assertTrue((ROOT_DIR / "vendor" / "fonts" / name).is_file(), name)
 
     def test_export_summary_pdf(self):
         """Aylık mali özet için gerçek binary PDF çıktısı üretilmeli."""
