@@ -107,6 +107,7 @@ online-accounting-system-web/
 │   ├── chart.umd.js         # Chart.js 4.5.1 (yerel kopya, CDN gerekmez)
 │   └── LICENSE-chartjs.md   # Chart.js MIT lisansı
 ├── app.js                   # Arayüz davranışı ve API çağrıları
+├── favicon.svg              # Sekme simgesi
 ├── index.html               # Gelir-gider ve muhasebe ekranı
 ├── login.html               # Giriş ve kayıt ekranı
 ├── login.js                 # Giriş ve kayıt ekranının davranışı

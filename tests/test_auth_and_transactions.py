@@ -60,6 +60,16 @@ class AuthAndTransactionsTestCase(unittest.TestCase):
         self.assertEqual(res_login_page.status_code, 200)
         res_login_page.close()
 
+        # Sekme simgesi oturum açmadan yüklenir; /favicon.ico da aynı dosyayı döner
+        for path in ("/favicon.svg", "/favicon.ico"):
+            with self.subTest(path):
+                res_icon = self.client.get(path)
+                self.assertEqual(res_icon.status_code, 200)
+                self.assertEqual(res_icon.mimetype, "image/svg+xml")
+                self.assertIn(b"<svg", res_icon.data)
+                self.assertIn("default-src 'self'", res_icon.headers["Content-Security-Policy"])
+                res_icon.close()
+
         # Statik dosyalar (styles.css, app.js) -> 200 OK
         res_css = self.client.get("/styles.css")
         self.assertEqual(res_css.status_code, 200)

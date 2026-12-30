@@ -146,5 +146,11 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertEqual(panels, ["chart-panel chart-panel-wide", "chart-panel", "chart-panel"])
 
 
+    def test_pages_declare_the_favicon(self):
+        for page in ("index.html", "login.html"):
+            with self.subTest(page):
+                self.assertIn('<link rel="icon" href="/favicon.svg"', (ROOT / page).read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
