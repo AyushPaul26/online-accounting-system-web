@@ -18,12 +18,19 @@ bp = Blueprint("invoices", __name__)
 ALLOWED_VAT_RATES = (0, 1, 10, 20)
 MAX_INVOICE_SUBTOTAL_CENTS = 9_999_999_999_999
 
-# Fatura tutarları tek yerden hesaplanır: ara toplam + KDV (yarım yukarı yuvarlama, tam sayı kuruş).
-_SUBTOTAL_SQL = "COALESCE((SELECT SUM(quantity * unit_amount_cents) FROM invoice_items WHERE invoice_id = i.id), 0)"
-INVOICE_AMOUNTS_SQL = (
-    f"i.vat_rate AS vat_rate, {_SUBTOTAL_SQL} AS subtotal_cents, "
-    f"{_SUBTOTAL_SQL} + ({_SUBTOTAL_SQL} * i.vat_rate + 50) / 100 AS total_cents"
-)
+# Fatura tutarları tek yerden hesaplanır. Aynı orandaki kalemler toplanır, KDV her oran için bir kez
+# yarım yukarı yuvarlanır (tam sayı kuruş); döküm de toplam da bu iki parçayı kullanır.
+_SUBTOTAL_SQL = "SUM(quantity * unit_amount_cents)"
+_VAT_SQL = f"({_SUBTOTAL_SQL} * vat_rate + 50) / 100"
+INVOICE_AMOUNTS_SQL = f"""
+    COALESCE((SELECT {_SUBTOTAL_SQL} FROM invoice_items WHERE invoice_id = i.id), 0) AS subtotal_cents,
+    COALESCE((SELECT SUM(with_vat) FROM (
+        SELECT {_SUBTOTAL_SQL} + {_VAT_SQL} AS with_vat FROM invoice_items WHERE invoice_id = i.id GROUP BY vat_rate
+    )), 0) AS total_cents"""
+_VAT_BREAKDOWN_SELECT = f"""
+    SELECT vat_rate, {_SUBTOTAL_SQL} AS subtotal_cents, {_VAT_SQL} AS vat_cents
+    FROM invoice_items WHERE invoice_id = ? GROUP BY vat_rate ORDER BY vat_rate
+"""
 INVOICE_BALANCE_SQL = (
     f"{INVOICE_AMOUNTS_SQL}, "
     "COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents"
@@ -97,28 +104,30 @@ def invoice_filter(args, business_id):
 
 
 def load_invoice(connection, invoice_id, business_id):
-    """Return (invoice, items, payments, parties), or None when the business has no such invoice."""
+    """Return (invoice, items, VAT breakdown, payments, parties), or None when the business has no such invoice."""
+    if not connection.in_transaction:
+        connection.execute("BEGIN")  # sorgular arasında fatura değişirse döküm toplamı tutmazdı
     row = connection.execute(
         f"{INVOICE_SELECT} WHERE i.id = ? AND i.business_id = ?", (invoice_id, business_id)
     ).fetchone()
     if row is None:
         return None
     items = connection.execute("""
-        SELECT id, description, quantity, unit_amount_cents
+        SELECT id, description, quantity, unit_amount_cents, vat_rate
         FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC
     """, (invoice_id,)).fetchall()
+    vat_groups = connection.execute(_VAT_BREAKDOWN_SELECT, (invoice_id,)).fetchall()
     payments = connection.execute("""
         SELECT id, amount_cents, payment_date, transaction_id, created_at
         FROM invoice_payments WHERE invoice_id = ? ORDER BY payment_date ASC, id ASC
     """, (invoice_id,)).fetchall()
-    return row, items, payments, load_parties(connection, invoice_id)
+    return row, items, vat_groups, payments, load_parties(connection, invoice_id)
 
 
 def as_invoice_summary(row):
     total_cents = row["total_cents"] or 0
     paid_cents = row["paid_cents"] or 0
     subtotal_cents = row["subtotal_cents"] if "subtotal_cents" in row.keys() else total_cents
-    vat_rate = row["vat_rate"] if "vat_rate" in row.keys() else 0
     remaining_cents = max(0, total_cents - paid_cents)
     today_str = today_local().isoformat()
     is_overdue = (row["due_date"] < today_str) and (row["status"] in ("unpaid", "partially_paid"))
@@ -132,7 +141,6 @@ def as_invoice_summary(row):
         "due_date": row["due_date"],
         "status": row["status"],
         "subtotal_cents": subtotal_cents,
-        "vat_rate": vat_rate,
         "vat_cents": total_cents - subtotal_cents,
         "total_cents": total_cents,
         "paid_cents": paid_cents,
@@ -142,7 +150,7 @@ def as_invoice_summary(row):
     }
 
 
-def as_invoice_detail(row, items, payments, parties):
+def as_invoice_detail(row, items, vat_groups, payments, parties):
     summary = as_invoice_summary(row)
     summary["items"] = [
         {
@@ -150,9 +158,14 @@ def as_invoice_detail(row, items, payments, parties):
             "description": it["description"],
             "quantity": it["quantity"],
             "unit_amount_cents": it["unit_amount_cents"],
+            "vat_rate": it["vat_rate"],
             "total_cents": it["quantity"] * it["unit_amount_cents"],
         }
         for it in items
+    ]
+    summary["vat_breakdown"] = [
+        {"vat_rate": group["vat_rate"], "subtotal_cents": group["subtotal_cents"], "vat_cents": group["vat_cents"]}
+        for group in vat_groups
     ]
     summary["payments"] = [
         {
@@ -170,12 +183,14 @@ def as_invoice_detail(row, items, payments, parties):
 def validate_invoice(payload):
     if not isinstance(payload, dict):
         raise ValueError("İstek gövdesi geçersiz.")
+    if "vat_rate" in payload:
+        # Önbellekteki eski arayüz böyle gönderir; yok sayılsaydı fatura yanlış KDV ile kaydedilirdi.
+        raise ValueError("KDV oranı artık her kalem için ayrı gönderilir. Sayfayı yenileyip tekrar deneyin.")
     customer_id = payload.get("customer_id")
     invoice_number = payload.get("invoice_number")
     issue_date = payload.get("issue_date")
     due_date = payload.get("due_date")
     items = payload.get("items")
-    vat_rate = payload.get("vat_rate", 0)
 
     if type(customer_id) is not int or not 0 < customer_id <= MAX_INTEGER:
         raise ValueError("Geçerli bir müşteri seçilmelidir.")
@@ -199,9 +214,6 @@ def validate_invoice(payload):
     if issue_date > due_date:
         raise ValueError("Vade tarihi düzenleme tarihinden önce olamaz.")
 
-    if type(vat_rate) is not int or vat_rate not in ALLOWED_VAT_RATES:
-        raise ValueError("KDV oranı %0, %1, %10 veya %20 olmalıdır.")
-
     if not isinstance(items, list) or len(items) == 0:
         raise ValueError("Faturada en az 1 kalem bulunmalıdır.")
 
@@ -212,6 +224,7 @@ def validate_invoice(payload):
         desc = item.get("description")
         qty = item.get("quantity", 1)
         unit_cents = item.get("unit_amount_cents")
+        vat_rate = item.get("vat_rate")
 
         if not isinstance(desc, str) or not desc.strip() or len(desc.strip()) > 200:
             raise ValueError(f"{idx}. kalemin açıklaması 1–200 karakter olmalıdır.")
@@ -219,17 +232,20 @@ def validate_invoice(payload):
             raise ValueError(f"{idx}. kalemin miktarı 1 veya daha büyük bir tam sayı olmalıdır.")
         if type(unit_cents) is not int or unit_cents <= 0 or unit_cents > 99_999_999_999:
             raise ValueError(f"{idx}. kalemin birim fiyatı pozitif kuruş tutarı olmalıdır.")
+        if type(vat_rate) is not int or vat_rate not in ALLOWED_VAT_RATES:
+            raise ValueError(f"{idx}. kalemin KDV oranı %0, %1, %10 veya %20 olmalıdır.")
 
         cleaned_items.append({
             "description": desc.strip(),
             "quantity": qty,
             "unit_amount_cents": unit_cents,
+            "vat_rate": vat_rate,
         })
 
     if sum(it["quantity"] * it["unit_amount_cents"] for it in cleaned_items) > MAX_INVOICE_SUBTOTAL_CENTS:
         raise ValueError("Fatura ara toplamı izin verilen üst sınırı aşıyor.")
 
-    return customer_id, invoice_number.strip(), issue_date, due_date, cleaned_items, vat_rate
+    return customer_id, invoice_number.strip(), issue_date, due_date, cleaned_items
 
 
 @bp.get("/api/invoices")
@@ -259,7 +275,7 @@ def get_invoice(invoice_id):
 @login_required
 def create_invoice():
     try:
-        customer_id, inv_num, issue_date, due_date, items, vat_rate = validate_invoice(request.get_json(silent=True))
+        customer_id, inv_num, issue_date, due_date, items = validate_invoice(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
             lock_for_write(connection)
@@ -279,15 +295,16 @@ def create_invoice():
 
             # 3. Fatura ve kalemlerini transaction içinde kaydet
             cursor = connection.execute("""
-                INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status, vat_rate)
-                VALUES (?, ?, ?, ?, ?, 'unpaid', ?)
-            """, (business_id, customer_id, inv_num, issue_date, due_date, vat_rate))
+                INSERT INTO invoices (business_id, customer_id, invoice_number, issue_date, due_date, status)
+                VALUES (?, ?, ?, ?, ?, 'unpaid')
+            """, (business_id, customer_id, inv_num, issue_date, due_date))
             invoice_id = cursor.lastrowid
 
             connection.executemany("""
-                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents)
-                VALUES (?, ?, ?, ?)
-            """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"]) for it in items])
+                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents, vat_rate)
+                VALUES (?, ?, ?, ?, ?)
+            """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"], it["vat_rate"])
+                  for it in items])
 
             store_parties(connection, invoice_id)
             invoice = load_invoice(connection, invoice_id, business_id)
@@ -301,7 +318,7 @@ def create_invoice():
 @login_required
 def update_invoice(invoice_id):
     try:
-        customer_id, inv_num, issue_date, due_date, items, vat_rate = validate_invoice(request.get_json(silent=True))
+        customer_id, inv_num, issue_date, due_date, items = validate_invoice(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
             lock_for_write(connection)
@@ -337,16 +354,17 @@ def update_invoice(invoice_id):
             # Güncelle
             connection.execute("""
                 UPDATE invoices 
-                SET customer_id = ?, invoice_number = ?, issue_date = ?, due_date = ?, vat_rate = ?
+                SET customer_id = ?, invoice_number = ?, issue_date = ?, due_date = ?
                 WHERE id = ? AND business_id = ?
-            """, (customer_id, inv_num, issue_date, due_date, vat_rate, invoice_id, business_id))
+            """, (customer_id, inv_num, issue_date, due_date, invoice_id, business_id))
 
             # Kalemleri güncelle
             connection.execute("DELETE FROM invoice_items WHERE invoice_id = ?", (invoice_id,))
             connection.executemany("""
-                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents)
-                VALUES (?, ?, ?, ?)
-            """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"]) for it in items])
+                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents, vat_rate)
+                VALUES (?, ?, ?, ?, ?)
+            """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"], it["vat_rate"])
+                  for it in items])
 
             store_parties(connection, invoice_id)
             invoice = load_invoice(connection, invoice_id, business_id)

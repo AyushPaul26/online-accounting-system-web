@@ -76,7 +76,7 @@ class BillingCase(unittest.TestCase):
 
     def invoice_body(self, customer_id, number="FTR-1"):
         return {"customer_id": customer_id, "invoice_number": number, "issue_date": "2026-01-01",
-                "due_date": "2026-01-31", "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 1000}]}
+                "due_date": "2026-01-31", "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 1000, "vat_rate": 0}]}
 
     def add_invoice(self, customer_id, number="FTR-1"):
         return self.ok(self.client.post("/api/invoices", json=self.invoice_body(customer_id, number)), 201)

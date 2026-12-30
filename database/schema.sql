@@ -76,7 +76,6 @@ CREATE TABLE IF NOT EXISTS invoices (
     due_date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'unpaid'
         CHECK (status IN ('unpaid', 'partially_paid', 'paid', 'cancelled')),
-    vat_rate INTEGER NOT NULL DEFAULT 0 CHECK (vat_rate IN (0, 1, 10, 20)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (customer_id, business_id)
         REFERENCES customers(id, business_id),
@@ -89,7 +88,8 @@ CREATE TABLE IF NOT EXISTS invoice_items (
     invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
     description TEXT NOT NULL CHECK (length(trim(description)) > 0),
     quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
-    unit_amount_cents INTEGER NOT NULL CHECK (unit_amount_cents > 0)
+    unit_amount_cents INTEGER NOT NULL CHECK (unit_amount_cents > 0), -- KDV hariç
+    vat_rate INTEGER NOT NULL DEFAULT 0 CHECK (vat_rate IN (0, 1, 10, 20)) -- KDV yüzdesi
 );
 
 -- Fatura kesildiği (veya son düzenlendiği) andaki satıcı ve müşteri bilgileri.

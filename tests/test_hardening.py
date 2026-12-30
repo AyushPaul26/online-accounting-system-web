@@ -1,7 +1,8 @@
-"""Tests for: KDV (vat_rate), tahsilat silme, kilitli gelir kayıtları,
+"""Tests for: KDV (kalemin vat_rate alanı), tahsilat silme, kilitli gelir kayıtları,
 gecikmiş filtresi, /api/auth/me ve gizli anahtar yükleme."""
 
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -56,34 +57,32 @@ class BaseCase(unittest.TestCase):
     def login(client, business_id, username):
         sign_in(client, business_id)
 
-    def make_invoice(self, number="FTR-1", unit=10000, qty=2, vat_rate=None, issue=None, due=None):
+    def make_invoice(self, number="FTR-1", unit=10000, qty=2, vat_rate=0, issue=None, due=None):
         today = server.today_local()
         payload = {
             "customer_id": self.customer_id,
             "invoice_number": number,
             "issue_date": (issue or today).isoformat(),
             "due_date": (due or today + timedelta(days=30)).isoformat(),
-            "items": [{"description": "Hizmet", "quantity": qty, "unit_amount_cents": unit}],
+            "items": [{"description": "Hizmet", "quantity": qty, "unit_amount_cents": unit, "vat_rate": vat_rate}],
         }
-        if vat_rate is not None:
-            payload["vat_rate"] = vat_rate
         return self.client.post("/api/invoices", json=payload)
 
 
 class VatTests(BaseCase):
-    def test_vat_is_calculated_and_stored_on_invoice(self):
+    def test_vat_is_calculated_and_stored_on_the_line(self):
         res = self.make_invoice(unit=10000, qty=2, vat_rate=20)
         self.assertEqual(res.status_code, 201)
         data = res.get_json()
         self.assertEqual(data["subtotal_cents"], 20000)
-        self.assertEqual(data["vat_rate"], 20)
+        self.assertEqual(data["items"][0]["vat_rate"], 20)
         self.assertEqual(data["vat_cents"], 4000)
         self.assertEqual(data["total_cents"], 24000)
         self.assertEqual(len(data["items"]), 1, "KDV artık ayrı bir fatura kalemi olmamalı")
 
-    def test_default_is_no_vat(self):
-        data = self.make_invoice(vat_rate=None).get_json()
-        self.assertEqual((data["vat_rate"], data["vat_cents"], data["total_cents"]), (0, 0, 20000))
+    def test_zero_rate_adds_no_vat(self):
+        data = self.make_invoice(vat_rate=0).get_json()
+        self.assertEqual((data["items"][0]["vat_rate"], data["vat_cents"], data["total_cents"]), (0, 0, 20000))
 
     def test_vat_rounds_half_up_in_whole_kurus(self):
         # 1050 kuruş × %1 = 10,5 → 11
@@ -110,13 +109,12 @@ class VatTests(BaseCase):
         payload = {
             "customer_id": self.customer_id, "invoice_number": "FTR-1",
             "issue_date": invoice["issue_date"], "due_date": invoice["due_date"],
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000}],
-            "vat_rate": 20,
+            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 20}],
         }
         res = self.client.put(f"/api/invoices/{invoice['id']}", json=payload)
         self.assertEqual(res.status_code, 200)
         detail = self.client.get(f"/api/invoices/{invoice['id']}").get_json()
-        self.assertEqual((detail["vat_rate"], detail["total_cents"]), (20, 12000))
+        self.assertEqual((detail["items"][0]["vat_rate"], detail["total_cents"]), (20, 12000))
 
     def test_dashboard_receivables_include_vat(self):
         self.make_invoice(unit=10000, qty=1, vat_rate=20)
@@ -137,9 +135,7 @@ class VatTests(BaseCase):
 class LegacyMigrationTests(unittest.TestCase):
     def _legacy_db(self):
         """Eski şema: vat_rate yok, KDV ayrı bir kalem."""
-        schema = SCHEMA_PATH.read_text(encoding="utf-8").replace(
-            "    vat_rate INTEGER NOT NULL DEFAULT 0 CHECK (vat_rate IN (0, 1, 10, 20)),\n", ""
-        )
+        schema = re.sub(r",( --.*)?\n +vat_rate .*\n", "\n", SCHEMA_PATH.read_text(encoding="utf-8"))
         self.assertNotIn("vat_rate", schema)
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
@@ -162,11 +158,15 @@ class LegacyMigrationTests(unittest.TestCase):
         self.plain = invoice("C", [("Hizmet", 1, 5000)])
         return conn
 
+    @staticmethod
+    def _rates(conn, invoice_id):
+        return [row[0] for row in conn.execute(
+            "SELECT vat_rate FROM invoice_items WHERE invoice_id = ? ORDER BY id", (invoice_id,))]
+
     def test_legacy_vat_lines_are_converted_without_changing_totals(self):
         conn = self._legacy_db()
         migrate_schema(conn)
-        row = conn.execute("SELECT vat_rate FROM invoices WHERE id = ?", (self.legacy_ok,)).fetchone()
-        self.assertEqual(row[0], 20)
+        self.assertEqual(self._rates(conn, self.legacy_ok), [20])
         descriptions = [r[0] for r in conn.execute(
             "SELECT description FROM invoice_items WHERE invoice_id = ?", (self.legacy_ok,))]
         self.assertEqual(descriptions, ["Hizmet"])
@@ -179,16 +179,16 @@ class LegacyMigrationTests(unittest.TestCase):
     def test_user_typed_lookalike_and_plain_invoices_are_untouched(self):
         conn = self._legacy_db()
         migrate_schema(conn)
-        self.assertEqual(conn.execute("SELECT vat_rate FROM invoices WHERE id = ?", (self.user_typed,)).fetchone()[0], 0)
+        self.assertEqual(self._rates(conn, self.user_typed), [0, 0])
         self.assertEqual(conn.execute(
             "SELECT COUNT(*) FROM invoice_items WHERE invoice_id = ?", (self.user_typed,)).fetchone()[0], 2)
-        self.assertEqual(conn.execute("SELECT vat_rate FROM invoices WHERE id = ?", (self.plain,)).fetchone()[0], 0)
+        self.assertEqual(self._rates(conn, self.plain), [0])
 
     def test_migration_is_idempotent(self):
         conn = self._legacy_db()
         migrate_schema(conn)
         migrate_schema(conn)
-        self.assertEqual(conn.execute("SELECT vat_rate FROM invoices WHERE id = ?", (self.legacy_ok,)).fetchone()[0], 20)
+        self.assertEqual(self._rates(conn, self.legacy_ok), [20])
 
 
 class PaymentDeletionTests(BaseCase):

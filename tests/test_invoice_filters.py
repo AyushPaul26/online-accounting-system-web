@@ -48,8 +48,8 @@ class InvoiceFilterTests(unittest.TestCase):
                 (1, 1, "IŞIK İnşaat"), (2, 1, "%50 İndirim_Market"), (3, 1, "=Formül Ltd."), (9, 2, "IŞIK Yabancı"),
             ])
             conn.executemany("""
-                INSERT INTO invoices (id, business_id, customer_id, invoice_number, issue_date, due_date, status, vat_rate)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 20)
+                INSERT INTO invoices (id, business_id, customer_id, invoice_number, issue_date, due_date, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             """, [
                 (1, 1, 1, "FTR-001", "2026-10-01", "2026-10-31", "unpaid"),
                 (2, 1, 1, "FTR-002", "2026-10-01", "2026-11-01", "partially_paid"),
@@ -60,8 +60,8 @@ class InvoiceFilterTests(unittest.TestCase):
                 (9, 2, 9, "FTR-999", "2026-10-01", "2026-10-31", "unpaid"),
             ])
             conn.execute("""
-                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents)
-                SELECT id, 'Hizmet', 1, 10000 + id FROM invoices
+                INSERT INTO invoice_items (invoice_id, description, quantity, unit_amount_cents, vat_rate)
+                SELECT id, 'Hizmet', 1, 10000 + id, 20 FROM invoices
             """)
             conn.execute("""
                 INSERT INTO invoice_payments (business_id, invoice_id, amount_cents, payment_date)

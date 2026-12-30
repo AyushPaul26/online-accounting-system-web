@@ -76,14 +76,14 @@ erDiagram
         TEXT issue_date "YYYY-MM-DD"
         TEXT due_date "YYYY-MM-DD"
         TEXT status "unpaid | partially_paid | paid | cancelled"
-        INTEGER vat_rate "0 | 1 | 10 | 20 (KDV yüzdesi)"
     }
     invoice_items {
         INTEGER id PK
         INTEGER invoice_id FK
         TEXT description
         INTEGER quantity
-        INTEGER unit_amount_cents
+        INTEGER unit_amount_cents "KDV hariç"
+        INTEGER vat_rate "0 | 1 | 10 | 20 (KDV yüzdesi)"
     }
     invoice_parties {
         INTEGER invoice_id PK, FK
@@ -418,11 +418,10 @@ Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden e
       "due_date": "2026-10-15",
       "status": "partially_paid",
       "subtotal_cents": 5000000,
-      "vat_rate": 0,
-      "vat_cents": 0,
-      "total_cents": 5000000,
+      "vat_cents": 850000,
+      "total_cents": 5850000,
       "paid_cents": 2000000,
-      "remaining_cents": 3000000,
+      "remaining_cents": 3850000,
       "is_overdue": true,
       "created_at": "2026-11-09 15:40:00"
     }
@@ -430,7 +429,7 @@ Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden e
   ```
 
 ### `GET /api/invoices/<id>`
-Faturanın kalemlerini (`items`), tahsilat geçmişini (`payments`) ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
+Faturanın kalemlerini (`items`), [KDV dökümünü](#fatura-tutarları-ve-kdv) (`vat_breakdown`), tahsilat geçmişini (`payments`) ve [taraf bilgilerini](#faturadaki-taraf-bilgileri) (`seller`, `customer`) içeren tam detayını döner.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   {
@@ -442,11 +441,10 @@ Faturanın kalemlerini (`items`), tahsilat geçmişini (`payments`) ve [taraf bi
     "due_date": "2026-10-15",
     "status": "partially_paid",
     "subtotal_cents": 5000000,
-    "vat_rate": 0,
-    "vat_cents": 0,
-    "total_cents": 5000000,
+    "vat_cents": 850000,
+    "total_cents": 5850000,
     "paid_cents": 2000000,
-    "remaining_cents": 3000000,
+    "remaining_cents": 3850000,
     "is_overdue": true,
     "items": [
       {
@@ -454,6 +452,7 @@ Faturanın kalemlerini (`items`), tahsilat geçmişini (`payments`) ve [taraf bi
         "description": "Stok ve Depo Takip Modülü",
         "quantity": 1,
         "unit_amount_cents": 3500000,
+        "vat_rate": 20,
         "total_cents": 3500000
       },
       {
@@ -461,8 +460,13 @@ Faturanın kalemlerini (`items`), tahsilat geçmişini (`payments`) ve [taraf bi
         "description": "El Terminali Entegrasyonu",
         "quantity": 3,
         "unit_amount_cents": 500000,
+        "vat_rate": 10,
         "total_cents": 1500000
       }
+    ],
+    "vat_breakdown": [
+      { "vat_rate": 10, "subtotal_cents": 1500000, "vat_cents": 150000 },
+      { "vat_rate": 20, "subtotal_cents": 3500000, "vat_cents": 700000 }
     ],
     "payments": [
       {
@@ -490,6 +494,15 @@ Faturanın kalemlerini (`items`), tahsilat geçmişini (`payments`) ve [taraf bi
   }
   ```
 
+#### Fatura Tutarları ve KDV
+KDV oranı kaleme aittir; bir faturada farklı oranlar bulunabilir. Tutarları sunucu hesaplar:
+- `items[].total_cents`: Kalemin **KDV hariç** tutarı (miktar × birim fiyat).
+- `subtotal_cents`: Kalemlerin KDV hariç toplamı. `total_cents` = `subtotal_cents` + `vat_cents`.
+- `vat_cents`: Aynı orandaki kalemlerin tutarları toplanır ve KDV her oran için **bir kez**, tam kuruşa **yarım yukarı** yuvarlanarak hesaplanır; sonuç bu tutarların toplamıdır. Örneğin 1050 kuruşun %1'i 11 kuruştur; %20'lik 2 kuruşluk üç kalemin KDV'si 1 kuruştur (6 × %20 = 1,2).
+- `vat_breakdown`: Oranların ayrı ayrı KDV hariç tutarı ve KDV'si. Orana göre artan sıradadır, yalnızca faturada bulunan oranları (`0` dahil) içerir ve toplamı `subtotal_cents` ile `vat_cents` değerlerini verir. Yalnızca fatura detayında (oluşturma ve güncelleme yanıtları dahil) vardır, listede yoktur.
+
+Tahsilat üst sınırı, fatura durumu ve panodaki bekleyen alacaklar KDV dahil `total_cents` üzerinden hesaplanır.
+
 #### Faturadaki Taraf Bilgileri
 Her fatura, kesildiği andaki işletme (`seller`) ve müşteri (`customer`) bilgilerini saklar. İşletme veya müşteri sonradan değişse de faturanın bu alanları ve PDF'i aynı kalır; fatura düzenlenirse (`PUT`) bilgiler o anki haliyle yenilenir. Bu özellikten önce kesilmiş ve o zamandan beri düzenlenmemiş faturalarda saklanan bilgi yoktur; onlar güncel bilgileri gösterir. Boş alanlar `""` olur.
 
@@ -504,24 +517,30 @@ Müşteriye yeni fatura ve satır kalemleri oluşturur.
     "invoice_number": "FTR-2026-007",
     "issue_date": "2026-11-09",
     "due_date": "2026-11-30",
-    "vat_rate": 20,
     "items": [
       {
         "description": "Web Tasarım Hizmeti",
         "quantity": 1,
-        "unit_amount_cents": 1500000
+        "unit_amount_cents": 1500000,
+        "vat_rate": 20
+      },
+      {
+        "description": "Kullanım Kitabı",
+        "quantity": 2,
+        "unit_amount_cents": 50000,
+        "vat_rate": 10
       }
     ]
   }
   ```
   - `invoice_number` 1–50 karakterdir; satır sonu ve kontrol karakterleri `400` döner.
-  - `vat_rate` isteğe bağlıdır (varsayılan `0`); yalnızca `0`, `1`, `10` veya `20` kabul edilir, aksi halde `400`.
-  - KDV bir fatura kalemi **değildir**: sunucu `subtotal_cents` (kalemlerin toplamı), `vat_cents` ve `total_cents` (= ara toplam + KDV) alanlarını hesaplar. KDV tam kuruşa **yarım yukarı** yuvarlanır (ör. 1050 kuruşun %1'i = 11).
-  - Tahsilat üst sınırı ve panodaki bekleyen alacaklar KDV dahil `total_cents` üzerinden hesaplanır.
-- **Başarılı Yanıt (`201 Created`):** Oluşturulan fatura detay nesnesi (ör. `subtotal_cents: 1500000`, `vat_rate: 20`, `vat_cents: 300000`, `total_cents: 1800000`).
+  - `vat_rate` her kalemde **zorunludur**; yalnızca `0`, `1`, `10` veya `20` tam sayıları kabul edilir. Eksik veya geçersizse `400` döner.
+  - Faturanın üst düzeyindeki eski `vat_rate` alanı kaldırıldı. Gönderilirse değeri ne olursa olsun `400` döner; böylece önbellekte kalmış eski bir arayüz yanlış KDV'li fatura kaydedemez.
+  - KDV ayrı bir fatura kalemi olarak gönderilmez; [tutarları sunucu hesaplar](#fatura-tutarları-ve-kdv).
+- **Başarılı Yanıt (`201 Created`):** Oluşturulan fatura detay nesnesi (ör. `subtotal_cents: 1600000`, `vat_cents: 310000`, `total_cents: 1910000`).
 
 ### `PUT /api/invoices/<id>`
-Henüz tahsilat yapılmamış bir faturayı ve kalemlerini günceller (`200 OK`). Faturada saklanan [taraf bilgileri](#faturadaki-taraf-bilgileri) de yenilenir.
+Henüz tahsilat yapılmamış bir faturayı ve kalemlerini günceller (`200 OK`). Gövde `POST` ile aynıdır; kalemlerin tamamı gönderilenlerle değiştirilir. Faturada saklanan [taraf bilgileri](#faturadaki-taraf-bilgileri) de yenilenir.
 
 ### `POST /api/invoices/<id>/cancel`
 Tahsilatı bulunmayan faturayı iptal (`cancelled`) durumuna çeker (`200 OK`).
@@ -587,8 +606,8 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
       "income_cents": 14350000,
       "expense_cents": 5960000,
       "net_cents": 8390000,
-      "pending_receivables_cents": 10850000,
-      "overdue_receivables_cents": 5500000
+      "pending_receivables_cents": 13345000,
+      "overdue_receivables_cents": 6850000
     },
     "charts": {
       "monthly_series": [
@@ -628,7 +647,7 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 |---|---|---|---|
 | `GET` | `/api/reports/transactions/export?q=&type=&category_id=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. Filtreler, sıralama ve `400` hataları `GET /api/transactions` ile aynıdır; parametresiz çağrı bütün işlemleri verir. |
 | `GET` | `/api/reports/invoices/export?q=&customer_id=&status=&month=&due_from=&due_to=` | `text/csv` (UTF-8 BOM) | Fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. Parametreler, sıralama ve `400` hataları `GET /api/invoices` ile aynıdır; parametresiz çağrı bütün faturaları verir. |
-| `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. İşletme ve müşteri bilgileri `GET /api/invoices/<id>` yanıtındaki `seller` ve `customer` ile aynıdır; boş alanlar yazılmaz. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
+| `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. İşletme ve müşteri bilgileri `GET /api/invoices/<id>` yanıtındaki `seller` ve `customer` ile aynıdır; boş alanlar yazılmaz. Kalemlerin KDV oranı ayrı sütundadır; toplamlarda `0` dışındaki her oran için bir KDV satırı bulunur. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
 | `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu güncel işletme adıyla PDF olarak indirir. |
 
 CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, kategori, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.

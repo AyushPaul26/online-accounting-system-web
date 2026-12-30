@@ -202,7 +202,7 @@ class CustomerApiTestCase(unittest.TestCase):
             self.client.post("/api/invoices", json={
                 "customer_id": customer["id"], "invoice_number": number,
                 "issue_date": "2026-11-01", "due_date": "2026-11-10",
-                "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000}],
+                "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 0}],
             })
         for query, expected in (("şirin", ["ŞB-1"]), ("şb", ["ŞB-1"]), ("%", ["A_%-2"]), ("_", ["A_%-2"])):
             with self.subTest(query):

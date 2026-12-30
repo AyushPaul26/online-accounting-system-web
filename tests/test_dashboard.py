@@ -99,7 +99,7 @@ class DashboardApiTestCase(unittest.TestCase):
         self.client.post("/api/invoices", json={
             "customer_id": cust_id, "invoice_number": "FTR-GECIKMIS-01",
             "issue_date": "2026-09-01", "due_date": "2026-09-30",
-            "items": [{"description": "Eski Danışmanlık", "quantity": 1, "unit_amount_cents": 1500000}]
+            "items": [{"description": "Eski Danışmanlık", "quantity": 1, "unit_amount_cents": 1500000, "vat_rate": 0}]
         })
 
         # Gelecek vadeli fatura: 10.000 TL, 3.000 TL'si ödendi
@@ -111,7 +111,7 @@ class DashboardApiTestCase(unittest.TestCase):
             "invoice_number": "FTR-GELECEK-02",
             "issue_date": "2026-11-01",
             "due_date": future_due_date,
-            "items": [{"description": "Gelecek Hizmet", "quantity": 1, "unit_amount_cents": 1000000}]
+            "items": [{"description": "Gelecek Hizmet", "quantity": 1, "unit_amount_cents": 1000000, "vat_rate": 0}]
         })
 
         inv_future_id = inv_future_res.get_json()["id"]

@@ -1,6 +1,7 @@
 """Automated integration tests for Excel (CSV) and PDF Report Export APIs."""
 
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -122,7 +123,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         self.client.post("/api/invoices", json={
             "customer_id": cust_id, "invoice_number": "FTR-EXCEL-01",
             "issue_date": "2026-11-01", "due_date": "2026-11-25",
-            "items": [{"description": "Sunucu Kurulumu", "quantity": 1, "unit_amount_cents": 1200000}]
+            "items": [{"description": "Sunucu Kurulumu", "quantity": 1, "unit_amount_cents": 1200000, "vat_rate": 0}]
         })
 
         res = self.client.get("/api/reports/invoices/export")
@@ -145,8 +146,8 @@ class ReportsExportApiTestCase(unittest.TestCase):
             "customer_id": cust_id, "invoice_number": "FTR-PDF-99",
             "issue_date": "2026-11-01", "due_date": "2026-11-15",
             "items": [
-                {"description": "ERP Entegrasyonu", "quantity": 1, "unit_amount_cents": 3500000},
-                {"description": "Kullanıcı Eğitimi", "quantity": 3, "unit_amount_cents": 500000}
+                {"description": "ERP Entegrasyonu", "quantity": 1, "unit_amount_cents": 3500000, "vat_rate": 0},
+                {"description": "Kullanıcı Eğitimi", "quantity": 3, "unit_amount_cents": 500000, "vat_rate": 0}
             ]
         })
         inv_id = inv_res.get_json()["id"]
@@ -164,12 +165,12 @@ class ReportsExportApiTestCase(unittest.TestCase):
         # Standart PDF dosya başlığı kontrolü
         self.assertTrue(res.data.startswith(b"%PDF-"))
 
-    def create_invoice(self, number, items=None, customer_name="Şişli Ofis Ltd.", **extra):
+    def create_invoice(self, number, items=None, customer_name="Şişli Ofis Ltd."):
         customer = self.client.post("/api/customers", json={"name": customer_name}).get_json()
         return self.client.post("/api/invoices", json={
             "customer_id": customer["id"], "invoice_number": number,
             "issue_date": "2026-11-01", "due_date": "2026-11-15",
-            "items": items or [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000}], **extra,
+            "items": items or [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 0}],
         })
 
     def test_invoice_pdf_filename_is_a_safe_header(self):
@@ -238,12 +239,12 @@ class ReportsExportApiTestCase(unittest.TestCase):
     def test_invoice_pdf_keeps_turkish_letters(self):
         self.login()
         invoice = self.create_invoice(
-            "ŞĞİ-9", [{"description": "Şişli ofis ığdır çözümü", "quantity": 1, "unit_amount_cents": 10000}],
-            customer_name="Ağrı Çiğ Köfte İşletmesi", vat_rate=20).get_json()
+            "ŞĞİ-9", [{"description": "Şişli ofis ığdır çözümü", "quantity": 1, "unit_amount_cents": 10000, "vat_rate": 20}],
+            customer_name="Ağrı Çiğ Köfte İşletmesi").get_json()
         data, drawn = self.render_pdf(f"/api/reports/invoices/{invoice['id']}/pdf")
         texts = drawn.on_page(1)
         for expected in ("Kuzey Bilişim A.Ş.", "Ağrı Çiğ Köfte İşletmesi", "No: ŞĞİ-9", "Şişli ofis ığdır çözümü",
-                         "MÜŞTERİ:", "Düzenleme Tarihi:", "ÖDENMEDİ", "AÇIKLAMA", "MİKTAR", "BİRİM FİYAT",
+                         "MÜŞTERİ:", "Düzenleme Tarihi:", "ÖDENMEDİ", "AÇIKLAMA", "MİKTAR", "BİRİM FİYAT", "KDV", "%20",
                          "TAHSİL EDİLEN:", "KALAN BAKİYE:"):
             self.assertIn(expected, texts)
         self.assertIn(b"DejaVuSans", data)
@@ -269,8 +270,9 @@ class ReportsExportApiTestCase(unittest.TestCase):
 
     def test_long_invoice_pdf_continues_on_new_pages(self):
         self.login()
-        items = [{"description": f"Kalem {i}", "quantity": 1, "unit_amount_cents": 10000 + i} for i in range(1, 61)]
-        invoice = self.create_invoice("FTR-60", items, vat_rate=20).get_json()
+        items = [{"description": f"Kalem {i}", "quantity": 1, "unit_amount_cents": 10000 + i, "vat_rate": 20}
+                 for i in range(1, 61)]
+        invoice = self.create_invoice("FTR-60", items).get_json()
         _, drawn = self.render_pdf(f"/api/reports/invoices/{invoice['id']}/pdf")
         texts = [t[4] for t in drawn.texts]
         self.assertEqual([t for t in texts if t.startswith("Kalem ")], [f"Kalem {i}" for i in range(1, 61)])
@@ -294,11 +296,12 @@ class ReportsExportApiTestCase(unittest.TestCase):
         labels = ("ARA TOPLAM:", "KDV (%20):", "GENEL TOPLAM:", "TAHSİL EDİLEN:", "KALAN BAKİYE:")
         invoice = {
             "invoice_number": "FTR-1", **self.PARTIES, "issue_date": "2026-11-01",
-            "due_date": "2026-11-15", "status": "unpaid", "vat_rate": 20, "subtotal_cents": 9_999_999_999_999,
+            "due_date": "2026-11-15", "status": "unpaid", "subtotal_cents": 9_999_999_999_999,
+            "vat_breakdown": [{"vat_rate": 20, "subtotal_cents": 9_999_999_999_999, "vat_cents": 2_000_000_000_000}],
             "vat_cents": 2_000_000_000_000, "total_cents": 11_999_999_999_999, "paid_cents": 0,
             "remaining_cents": 11_999_999_999_999,
         }
-        item = {"description": "Hizmet", "quantity": 100_000, "unit_amount_cents": 99_999_999}
+        item = {"description": "Hizmet", "quantity": 100_000, "unit_amount_cents": 99_999_999, "vat_rate": 20}
         for count in range(1, 75):
             with self.subTest(count=count), mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
                 server.generate_invoice_pdf({**invoice, "items": [item] * count})
@@ -313,10 +316,11 @@ class ReportsExportApiTestCase(unittest.TestCase):
     def test_invoice_pdf_uses_turkish_amount_format(self):
         invoice = {
             "invoice_number": "FTR-1", **self.PARTIES, "issue_date": "2026-11-01",
-            "due_date": "2026-11-15", "status": "partially_paid", "vat_rate": 20, "subtotal_cents": 246900,
+            "due_date": "2026-11-15", "status": "partially_paid", "subtotal_cents": 246900,
+            "vat_breakdown": [{"vat_rate": 20, "subtotal_cents": 246900, "vat_cents": 49380}],
             "vat_cents": 49380, "total_cents": 296280, "paid_cents": 100000, "remaining_cents": 196280,
         }
-        item = {"description": "Hizmet", "quantity": 2, "unit_amount_cents": 123450}
+        item = {"description": "Hizmet", "quantity": 2, "unit_amount_cents": 123450, "vat_rate": 20}
         with mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
             server.generate_invoice_pdf({**invoice, "items": [item]})
         amounts = [t[4] for t in RecordingCanvas.last.texts if t[4].endswith(" TL")]
@@ -324,11 +328,59 @@ class ReportsExportApiTestCase(unittest.TestCase):
             "1.234,50 TL", "2.469,00 TL", "2.469,00 TL", "493,80 TL", "2.962,80 TL", "1.000,00 TL", "1.962,80 TL",
         ]))
 
+    def draw_mixed_invoice(self, items):
+        """PDF of an invoice made through the API; ``items`` are (description, quantity, cents, VAT rate)."""
+        self.login()
+        keys = ("description", "quantity", "unit_amount_cents", "vat_rate")
+        number = f"FTR-{len(self.client.get('/api/invoices').get_json())}"
+        response = self.create_invoice(number, [dict(zip(keys, item, strict=True)) for item in items])
+        self.assertEqual(response.status_code, 201, response.get_json())
+        _, drawn = self.render_pdf(f"/api/reports/invoices/{response.get_json()['id']}/pdf")
+        self.assert_clean_layout(drawn)
+        return response.get_json(), drawn
+
+    def test_invoice_pdf_shows_every_vat_rate(self):
+        cases = {
+            (20, 10, 20, 0, 1): ["ARA TOPLAM:", "KDV (%1):", "KDV (%10):", "KDV (%20):"],
+            (20, 20): ["ARA TOPLAM:", "KDV (%20):"], (10, 0): ["ARA TOPLAM:", "KDV (%10):"], (0, 0): [],
+        }
+        for rates, labels in cases.items():
+            with self.subTest(rates):
+                invoice, drawn = self.draw_mixed_invoice([(f"Kalem {rate}", 2, 123450, rate) for rate in rates])
+                texts = drawn.on_page(1)
+                self.assertEqual([t for t in texts if re.fullmatch("%[0-9]+", t)], [f"%{rate}" for rate in rates])
+                self.assertEqual([t for t in texts if t.startswith(("ARA", "KDV ("))], labels)
+                for group in invoice["vat_breakdown"]:
+                    if group["vat_rate"]:
+                        after = texts[texts.index(f"KDV (%{group['vat_rate']}):") + 1]
+                        self.assertEqual(after, server.fmt_tl(group["vat_cents"]))
+
+    def test_vat_column_fits_the_largest_values(self):
+        """En büyük miktar, birim fiyat ve tutar ile 200 karakterlik açıklama yan yana da çakışmaz."""
+        for text in ("Ğ" * 200, "W" * 200, "Uzun açıklamalı hizmet " * 8):
+            with self.subTest(text[:5]):
+                _, drawn = self.draw_mixed_invoice([
+                    (text, 100_000, 99_999_990, 20), (text, 1, 99_999, 10), (text, 1, 1, 0)])
+                self.assertIn("99.999.990.000,00 TL", [t[4] for t in drawn.texts])
+                _, drawn = self.draw_mixed_invoice([(text, 99, 99_999_999_999, 20), (text, 1, 99, 1)])
+                self.assertIn("999.999.999,99 TL", [t[4] for t in drawn.texts])
+
+    def test_totals_with_every_rate_stay_together(self):
+        for count in range(1, 60):
+            with self.subTest(count):
+                invoice, drawn = self.draw_mixed_invoice(
+                    [(f"Kalem {i}", 1, 100 + i, (20, 10, 1, 0)[i % 4]) for i in range(count)])
+                spots = [t[0] for t in drawn.texts if t[4].endswith(":") and t[4].startswith(
+                    ("ARA", "KDV (", "GENEL", "TAHSİL", "KALAN"))]
+                self.assertEqual(len(spots), 4 + min(3, count))
+                self.assertEqual(len(set(spots)), 1)
+                self.assertEqual(sum(t[4].startswith("Kalem ") for t in drawn.texts), count)
+
     def test_long_descriptions_wrap_instead_of_being_cut(self):
         self.login()
         sentence = "İstanbul Beyoğlu şubesi için yıllık bakım, güncelleme ve çağrı desteği hizmeti (üçüncü dönem)"
         solid = "Ğ" * 200
-        items = [{"description": text, "quantity": 100_000, "unit_amount_cents": 10_000_000}
+        items = [{"description": text, "quantity": 100_000, "unit_amount_cents": 10_000_000, "vat_rate": 20}
                  for text in (sentence, solid)]
         customer = "Müşteri Ünvanı Uzun Şirketler Grubu Sanayi ve Ticaret Anonim Şirketi İstanbul Avrupa Şubesi"
         invoice = self.create_invoice("Ş" * 50, items, customer_name=customer).get_json()
@@ -363,9 +415,10 @@ class ReportsExportApiTestCase(unittest.TestCase):
         invoice = {
             "invoice_number": number, "seller": {**self.PARTIES["seller"], **dict(seller)},
             "customer": {**self.PARTIES["customer"], **dict(customer)},
-            "issue_date": "2026-11-01", "due_date": "2026-11-15", "status": "partially_paid", "vat_rate": 20,
+            "issue_date": "2026-11-01", "due_date": "2026-11-15", "status": "partially_paid",
+            "vat_breakdown": [{"vat_rate": 20, "subtotal_cents": 100, "vat_cents": 20}],
             "subtotal_cents": 100, "vat_cents": 20, "total_cents": 120, "paid_cents": 50, "remaining_cents": 70,
-            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 100}] * items,
+            "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 100, "vat_rate": 20}] * items,
         }
         with mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
             server.generate_invoice_pdf(invoice)
@@ -478,7 +531,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
         self.client.post("/api/invoices", json={
             "customer_id": cust["id"], "invoice_number": "FTR-OZET-1",
             "issue_date": "2026-01-05", "due_date": "2026-01-20",
-            "items": [{"description": "Tasarım", "quantity": 2, "unit_amount_cents": 150000}],
+            "items": [{"description": "Tasarım", "quantity": 2, "unit_amount_cents": 150000, "vat_rate": 0}],
         })
         self.client.post("/api/transactions", json={
             "type": "expense", "cents": 250000, "date": "2026-11-05",
