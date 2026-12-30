@@ -297,6 +297,20 @@ class ReportsExportApiTestCase(unittest.TestCase):
                 self.assertEqual(sum(t[4] == "Hizmet" for t in drawn.texts), count)
                 self.assert_no_overlap(drawn)
 
+    def test_invoice_pdf_uses_turkish_amount_format(self):
+        invoice = {
+            "invoice_number": "FTR-1", "customer_name": "Müşteri", "customer_email": "", "issue_date": "2026-11-01",
+            "due_date": "2026-11-15", "status": "partially_paid", "vat_rate": 20, "subtotal_cents": 246900,
+            "vat_cents": 49380, "total_cents": 296280, "paid_cents": 100000, "remaining_cents": 196280,
+        }
+        item = {"description": "Hizmet", "quantity": 2, "unit_amount_cents": 123450}
+        with mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
+            server.generate_invoice_pdf("Güneş Ticaret", invoice, [item], [])
+        amounts = [t[4] for t in RecordingCanvas.last.texts if t[4].endswith(" TL")]
+        self.assertEqual(sorted(amounts), sorted([
+            "1.234,50 TL", "2.469,00 TL", "2.469,00 TL", "493,80 TL", "2.962,80 TL", "1.000,00 TL", "1.962,80 TL",
+        ]))
+
     def test_long_descriptions_wrap_instead_of_being_cut(self):
         self.login()
         sentence = "İstanbul Beyoğlu şubesi için yıllık bakım, güncelleme ve çağrı desteği hizmeti (üçüncü dönem)"

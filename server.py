@@ -1605,13 +1605,11 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
         row_height = 7 + 11 * len(lines)
         if y - row_height < 55:
             y = table_header(new_page())
-        unit_tl = it["unit_amount_cents"] / 100
-        line_total_tl = (it["quantity"] * it["unit_amount_cents"]) / 100
         for index, line in enumerate(lines):
             c.drawString(60, y - 11 * index, line)
         c.drawRightString(355, y, str(it["quantity"]))
-        c.drawRightString(440, y, f"{unit_tl:,.2f} TL")
-        c.drawRightString(width - 60, y, f"{line_total_tl:,.2f} TL")
+        c.drawRightString(440, y, fmt_tl(it["unit_amount_cents"]))
+        c.drawRightString(width - 60, y, fmt_tl(it["quantity"] * it["unit_amount_cents"]))
         y -= row_height
 
     # Totals Section: kept together, moved to a new page when it does not fit
@@ -1622,7 +1620,7 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
     totals.append(("GENEL TOPLAM:", invoice["total_cents"]))
     totals.append(("TAHSİL EDİLEN:", invoice["paid_cents"]))
     totals.append(("KALAN BAKİYE:", invoice["remaining_cents"]))
-    totals = [(label, f"{cents / 100:,.2f} TL") for label, cents in totals]
+    totals = [(label, fmt_tl(cents)) for label, cents in totals]
 
     if y - 15 * len(totals) < 55:
         y = new_page()
