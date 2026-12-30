@@ -199,6 +199,18 @@ def db():
         connection.close()
 
 
+def lock_for_write(connection):
+    """Take SQLite's write lock before reading, so checks cannot act on stale data."""
+    connection.execute("BEGIN IMMEDIATE")
+
+
+@app.errorhandler(sqlite3.OperationalError)
+def handle_database_error(error):
+    if "locked" not in str(error):
+        raise error
+    return jsonify(error="Veritabanı şu anda meşgul. Lütfen birkaç saniye sonra tekrar deneyin."), 409
+
+
 def as_record(row):
     record = {
         "id": row["id"], "type": row["type"], "cents": row["amount_cents"],
@@ -855,6 +867,7 @@ def update_invoice(invoice_id):
         customer_id, inv_num, issue_date, due_date, items, vat_rate = validate_invoice(request.get_json(silent=True))
         business_id = session["business_id"]
         with db() as connection:
+            lock_for_write(connection)
             invoice = connection.execute("""
                 SELECT status FROM invoices WHERE id = ? AND business_id = ?
             """, (invoice_id, business_id)).fetchone()
@@ -924,6 +937,7 @@ def update_invoice(invoice_id):
 def cancel_invoice(invoice_id):
     business_id = session["business_id"]
     with db() as connection:
+        lock_for_write(connection)
         invoice = connection.execute("""
             SELECT status FROM invoices WHERE id = ? AND business_id = ?
         """, (invoice_id, business_id)).fetchone()
@@ -949,6 +963,7 @@ def cancel_invoice(invoice_id):
 def delete_invoice(invoice_id):
     business_id = session["business_id"]
     with db() as connection:
+        lock_for_write(connection)
         has_payments = connection.execute("""
             SELECT 1 FROM invoice_payments WHERE invoice_id = ? LIMIT 1
         """, (invoice_id,)).fetchone()
@@ -981,6 +996,7 @@ def create_invoice_payment(invoice_id):
 
     business_id = session["business_id"]
     with db() as connection:
+        lock_for_write(connection)
         inv = connection.execute(f"""
             SELECT i.id, i.customer_id, i.invoice_number, i.status, c.name AS customer_name,
                    {INVOICE_AMOUNTS_SQL},
@@ -1046,6 +1062,7 @@ def delete_invoice_payment(invoice_id, payment_id):
     """Undo a payment: removes it, the income record it created, and fixes the invoice status."""
     business_id = session["business_id"]
     with db() as connection:
+        lock_for_write(connection)
         payment = connection.execute("""
             SELECT id, transaction_id FROM invoice_payments
             WHERE id = ? AND invoice_id = ? AND business_id = ?

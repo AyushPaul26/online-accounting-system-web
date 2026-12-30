@@ -96,7 +96,7 @@ erDiagram
   ```json
   { "error": "Oturum açmanız gerekiyor." }
   ```
-- **Hata Yanıtları:** Doğrulama hatalarında `400 Bad Request`, bulunamayan kayıtlarda `404 Not Found`, çakışmalarda (aynı fatura no veya ilişkili kayıt silme engeli) `409 Conflict` ve `{"error": "Açıklayıcı Türkçe mesaj"}` döner.
+- **Hata Yanıtları:** Doğrulama hatalarında `400 Bad Request`, bulunamayan kayıtlarda `404 Not Found`, çakışmalarda (aynı fatura no veya ilişkili kayıt silme engeli) `409 Conflict` ve `{"error": "Açıklayıcı Türkçe mesaj"}` döner. Veritabanı başka bir yazma işlemi nedeniyle kilitliyse de `409` döner; istek kısa süre sonra tekrarlanabilir.
 
 ---
 
@@ -368,6 +368,8 @@ Faturaya tahsilat ekler. **Otomatik olarak `transactions` tablosuna `income` (ge
     "message": "Tahsilat kaydedildi ve mali hareketlere gelir olarak işlendi."
   }
   ```
+
+Kalan bakiyeyi aşan tahsilat `400` döner. Fatura düzenleme, iptal, silme ve tahsilat istekleri veritabanında sırayla işlenir; aynı anda gelen tahsilatların toplamı fatura tutarını aşamaz.
 
 ### `DELETE /api/invoices/<id>/payments/<payment_id>`
 Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğu **gelir kaydını** siler ve fatura durumunu kalan tahsilatlara göre yeniden hesaplar (`paid` → `partially_paid` / `unpaid`). Başka işletmenin veya olmayan bir tahsilat için `404` döner.
