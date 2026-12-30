@@ -192,6 +192,7 @@ Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (e
 - **Sorgu Parametreleri (İsteğe Bağlı):**
   - `?q=kira`: Açıklama veya kategoride arar; kurallar müşteri aramasıyla aynıdır.
   - `?type=income` (`income` veya `expense`). Bilinmeyen değerde `400` döner.
+  - `?category_id=4`: Yalnızca bu kategorinin kayıtları. Sayı değilse `400` döner; işletmede böyle bir kategori yoksa sonuç boştur.
   - `?month=2026-11`: İşlem tarihinin ayı. `YYYY-AA` biçiminde geçerli bir ay değilse `400` döner.
 - Birden çok parametre verilirse hepsini sağlayan kayıtlar döner; boş parametre yok sayılır. `GET /api/reports/transactions/export` aynı parametreleri aynı kurallarla uygular.
 - **Başarılı Yanıt (`200 OK`):**
@@ -210,7 +211,7 @@ Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (e
 Bir fatura tahsilatından otomatik oluşan gelir kayıtlarında ayrıca `"invoice_id": 7` alanı bulunur (kayıt **kilitlidir**, aşağıya bakın).
 
 ### `POST /api/transactions`
-Yeni gelir veya gider ekler.
+Yeni gelir veya gider ekler. `category`, işletmenin o türdeki kategorilerinden birinin tam adıdır; yoksa `400` döner.
 - **İstek Gövdesi:**
   ```json
   {
@@ -247,7 +248,48 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 
 ---
 
-## 5. Müşteri Yönetimi (`Customers`)
+## 5. Kategoriler (`Categories`)
+
+Her işletmenin kendi gelir ve gider kategorileri vardır; kayıt sırasında başlangıç kategorileri oluşturulur. İşlemler kategoriye `id` ile bağlıdır: ad değişince eski kayıtlarda, grafiklerde, CSV ve PDF'te yeni ad görünür.
+
+### `GET /api/categories`
+Kategorileri önce gelir, sonra gider olmak üzere, tür içinde oluşturulma sırasıyla döner. Sayfalanmaz.
+- **Sorgu Parametresi (İsteğe Bağlı):** `?type=income` (`income` veya `expense`). Bilinmeyen değerde `400` döner.
+- **Başarılı Yanıt (`200 OK`):** `transaction_count`, kategorideki işlem sayısıdır (tahsilattan oluşan gelirler dahil).
+  ```json
+  [
+    { "id": 1, "name": "Hizmet geliri", "type": "income", "transaction_count": 12 },
+    { "id": 4, "name": "Kira", "type": "expense", "transaction_count": 0 }
+  ]
+  ```
+
+### `POST /api/categories`
+Yeni kategori ekler.
+- **İstek Gövdesi:** `{"name": "Danışmanlık", "type": "income"}`
+- **Başarılı Yanıt (`201 Created`):** Oluşturulan kategori nesnesi.
+- **Geçersiz İstek (`400 Bad Request`):** `type` geçersizse veya ad kurala uymuyorsa. Ad, baştaki ve sondaki boşluklar silindikten sonra 1–40 karakter olmalıdır; satır sonu ve kontrol karakteri içeremez.
+- **Aynı Ad (`409 Conflict`):** İşletmede aynı türde bu adlı bir kategori varsa. Büyük/küçük harf ayrımı Türkçe harflerde de yok sayılır (`ı` ve `i` eş sayılır). Gelir ve giderde aynı ad kullanılabilir.
+
+### `PUT /api/categories/<id>`
+Kategorinin adını değiştirir. Ad kuralları ve hatalar `POST` ile aynıdır; kategorinin kendi adının yalnızca harf büyüklüğü de değiştirilebilir.
+- **İstek Gövdesi:** `{"name": "Ofis kirası"}`. Tür değiştirilemez; `type` gönderilir ve mevcut türden farklıysa `400` döner.
+- **Başarılı Yanıt (`200 OK`):** Güncel kategori nesnesi.
+- **Bulunamadı (`404 Not Found`):** Kategori yoksa veya başka işletmeninse.
+
+### `DELETE /api/categories/<id>`
+Kategoriyi siler. İçinde kayıt varsa kayıtlar önce `move_to` kategorisine taşınır; taşıma ve silme tek işlemdir. Tahsilattan oluşan gelir kayıtları da taşınır; tutarlar ve tahsilat bağları değişmez.
+- **Sorgu Parametresi:** `?move_to=2`: Kayıtların taşınacağı kategori. Kategoride kayıt yoksa gerekmez.
+- **Başarılı Yanıt (`200 OK`):** `{"moved": 12}` (taşınan kayıt sayısı).
+- **Geçersiz Hedef (`400 Bad Request`):** `move_to` verilmişse işletmenin aynı türdeki başka bir kategorisi olmalıdır.
+- **Bulunamadı (`404 Not Found`):** Kategori yoksa veya başka işletmeninse.
+- **Çakışma (`409 Conflict`):** Türün son kategorisi silinemez. Kategoride kayıt varken `move_to` verilmezse yanıtta kayıt sayısı da bulunur:
+  ```json
+  { "error": "Bu kategoride 12 kayıt var. Silmek için kayıtların taşınacağı kategoriyi seçin.", "transaction_count": 12 }
+  ```
+
+---
+
+## 6. Müşteri Yönetimi (`Customers`)
 
 ### `GET /api/customers`
 İşletmeye kayıtlı müşterileri alfabetik sırayla listeler. [Sayfalanabilir](#sayfalama).
@@ -294,7 +336,7 @@ Müşteriyi siler (`204 No Content`).
 
 ---
 
-## 6. Fatura ve Tahsilat Yönetimi (`Invoices & Payments`)
+## 7. Fatura ve Tahsilat Yönetimi (`Invoices & Payments`)
 
 ### `GET /api/invoices`
 Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden eskiye listeler. [Sayfalanabilir](#sayfalama).
@@ -416,9 +458,11 @@ Faturaya tahsilat ekler. **Otomatik olarak `transactions` tablosuna `income` (ge
   ```json
   {
     "amount_cents": 1500000,
-    "payment_date": "2026-11-09"
+    "payment_date": "2026-11-09",
+    "category_id": 1
   }
   ```
+  - `category_id` isteğe bağlıdır: gelir kaydının yazılacağı kategori. İşletmenin gelir kategorisi değilse `400` döner. Verilmezse `Hizmet geliri`, o yoksa en eski gelir kategorisi kullanılır; işletmenin hiç gelir kategorisi yoksa `400` döner.
 - **Başarılı Yanıt (`201 Created`):**
   ```json
   {
@@ -447,7 +491,7 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 
 ---
 
-## 7. Özet Paneli ve Chart.js Analitik (`Dashboard`)
+## 8. Özet Paneli ve Chart.js Analitik (`Dashboard`)
 
 ### `GET /api/dashboard/summary`
 Özet kartlarını, **Chart.js** için 12 aylık gelir/gider/kâr-zarar serisini, kategori bazlı gider dağılımını ve son listeleri tek seferde döner.
@@ -501,13 +545,13 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 
 ---
 
-## 8. Raporlama ve Dışa Aktarma (`Excel CSV & PDF Export`)
+## 9. Raporlama ve Dışa Aktarma (`Excel CSV & PDF Export`)
 
 | Yöntem | Uç Nokta | Format | Açıklama |
 |---|---|---|---|
-| `GET` | `/api/reports/transactions/export?q=&type=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. Filtreler, sıralama ve `400` hataları `GET /api/transactions` ile aynıdır; parametresiz çağrı bütün işlemleri verir. |
+| `GET` | `/api/reports/transactions/export?q=&type=&category_id=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. Filtreler, sıralama ve `400` hataları `GET /api/transactions` ile aynıdır; parametresiz çağrı bütün işlemleri verir. |
 | `GET` | `/api/reports/invoices/export?q=&customer_id=&status=&month=&due_from=&due_to=` | `text/csv` (UTF-8 BOM) | Fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. Parametreler, sıralama ve `400` hataları `GET /api/invoices` ile aynıdır; parametresiz çağrı bütün faturaları verir. |
 | `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
 | `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu PDF olarak indirir. |
 
-CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.
+CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, kategori, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.

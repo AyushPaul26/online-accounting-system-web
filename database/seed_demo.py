@@ -15,23 +15,11 @@ if str(ROOT_DIR) not in sys.path:
 
 from database.init_db import (
     DB_PATH, DEMO_PASSWORD, DEMO_USERNAME, SCHEMA_PATH,
-    check_password, hash_password, migrate_schema,
+    check_password, hash_password, migrate_schema, starter_categories,
 )
 
 
 TURKEY_TIME = timezone(timedelta(hours=3))  # Türkiye 2016'dan beri sabit UTC+3 kullanıyor
-
-STARTER_CATEGORIES = [
-    ("Hizmet geliri", "income"),
-    ("Ürün satışı", "income"),
-    ("Diğer gelirler", "income"),
-    ("Kira", "expense"),
-    ("Faturalar", "expense"),
-    ("Ulaşım", "expense"),
-    ("Ekipman", "expense"),
-    ("Personel", "expense"),
-    ("Diğer giderler", "expense"),
-]
 
 # Silme sırası yabancı anahtarlara göredir; fatura kalemleri faturayla birlikte silinir.
 RECORD_TABLES = ("invoice_payments", "invoices", "customers", "transactions")
@@ -72,10 +60,7 @@ def ensure_demo_account(connection: sqlite3.Connection) -> int:
             f"'{DEMO_USERNAME}' adlı hesabın şifresi demo şifresi değil; bu gerçek bir hesap olabilir. "
             "Hiçbir kayıt değiştirilmedi."
         )
-    connection.executemany(
-        "INSERT OR IGNORE INTO categories (business_id, name, type) VALUES (?, ?, ?)",
-        [(business_id, name, kind) for name, kind in STARTER_CATEGORIES],
-    )
+    starter_categories(connection, business_id)
     return business_id
 
 

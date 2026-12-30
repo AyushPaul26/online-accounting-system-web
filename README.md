@@ -10,6 +10,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Her kullanıcı için ayrı işletme (`business_id`) ve izole muhasebe verileri.
 - Şifrelerin PBKDF2-SHA256 ile hash'lenerek saklanması.
 - Gelir ve gider ekleme, düzenleme ve silme; kategorize edilmiş ilişkisel SQLite kaydı.
+- Gelir ve gider kategorilerini ekleme, yeniden adlandırma ve silme; silinen kategorinin kayıtları seçilen kategoriye taşınır.
 - Müşteri (`customers`) ekleme, arama, düzenleme ve silme.
 - Fatura (`invoices`) ve satır kalemleri (`invoice_items`) oluşturma, vade ve durum (`unpaid`, `partially_paid`, `paid`, `cancelled`) takibi.
 - Fatura detay penceresinden fatura düzenleme, iptal etme, silme ve PDF indirme (tahsilat girilmiş faturalar düzenlenemez, iptal edilemez ve silinemez).
@@ -146,6 +147,7 @@ online-accounting-system-web/
 ├── hesap/                   # Sunucu kodu (Flask Blueprint'leri)
 │   ├── app.py               # Uygulamayı kurar, Blueprint'leri ve hata yanıtlarını bağlar
 │   ├── auth.py              # Giriş, kayıt, şifre ve kurtarma kodu uçları
+│   ├── categories.py        # Gelir ve gider kategorisi uçları
 │   ├── config.py            # Dosya yolları, .env ve HESAP_* ayarları
 │   ├── customers.py         # Müşteri uçları
 │   ├── dates.py             # Türkiye tarihi ve ay adları
@@ -193,11 +195,15 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `POST` | `/api/auth/recovery-code` | Mevcut şifreyle yeni kurtarma kodu oluşturur |
 | `POST` | `/api/auth/recover` | Kurtarma koduyla yeni şifre belirler ve oturum açar |
 | `GET` | `/api/auth/me` | Oturumdaki kullanıcıyı, işletme adını ve kurtarma kodu olup olmadığını döner |
-| `GET` | `/api/transactions` | İşlemleri listeler; arama (`?q=`), tür (`type`) ve aya (`month`) göre filtreler, sayfalanabilir (`limit`, `page`) |
+| `GET` | `/api/transactions` | İşlemleri listeler; arama (`?q=`), tür (`type`), kategori (`category_id`) ve aya (`month`) göre filtreler, sayfalanabilir (`limit`, `page`) |
 | `POST` | `/api/transactions` | Gelir veya gider kaydı ekler |
 | `PUT` | `/api/transactions/<id>` | İşlem kaydını günceller |
 | `DELETE` | `/api/transactions/<id>` | İşlem kaydını siler |
 | `POST` | `/api/transactions/import` | Tarayıcıdaki eski (`localStorage`) kayıtları, işletmenin hiç işlemi yoksa tek seferde içe aktarır |
+| `GET` | `/api/categories` | Gelir ve gider kategorilerini kayıt sayılarıyla listeler (`?type=`) |
+| `POST` | `/api/categories` | Yeni kategori ekler |
+| `PUT` | `/api/categories/<id>` | Kategorinin adını değiştirir |
+| `DELETE` | `/api/categories/<id>` | Kategoriyi siler; kayıtlarını seçilen kategoriye (`?move_to=`) taşır |
 | `GET` | `/api/customers` | Müşterileri listeler ve filtreler (`?q=`), sayfalanabilir (`limit`, `page`) |
 | `GET` | `/api/customers/options` | Seçim kutuları için bütün müşterileri yalnızca `id` ve `name` ile döner |
 | `POST` | `/api/customers` | Yeni müşteri ekler |
@@ -209,7 +215,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `PUT` | `/api/invoices/<id>` | Fatura ve kalemlerini günceller |
 | `POST` | `/api/invoices/<id>/cancel` | Faturayı iptal durumuna alır |
 | `DELETE` | `/api/invoices/<id>` | Tahsilatsız faturayı siler |
-| `POST` | `/api/invoices/<id>/payments` | Faturaya tahsilat ekler ve otomatik gelir kaydı oluşturur |
+| `POST` | `/api/invoices/<id>/payments` | Faturaya tahsilat ekler ve seçilen kategoride (`category_id`, isteğe bağlı) otomatik gelir kaydı oluşturur |
 | `DELETE` | `/api/invoices/<id>/payments/<payment_id>` | Tahsilatı, oluşturduğu gelir kaydını ve fatura durumunu geri alır |
 | `GET` | `/api/dashboard/summary` | Chart.js grafikleri ve özet kartları için analitik veri döner |
 | `GET` | `/api/reports/transactions/export` | İşlemleri, listeyle aynı filtreleri uygulayarak Excel uyumlu CSV olarak indirir |

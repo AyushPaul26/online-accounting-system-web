@@ -6,24 +6,12 @@ import sqlite3
 
 from flask import Blueprint, current_app, jsonify, request, session
 
-from database.init_db import DEMO_PASSWORD, check_password, hash_password
+from database.init_db import DEMO_PASSWORD, check_password, hash_password, starter_categories
 from hesap.db import db
 from hesap.security import login_required, rate_limit_auth, start_session
 
 
 bp = Blueprint("auth", __name__)
-
-
-def starter_categories(connection, business_id):
-    names = [("Hizmet geliri", "income"), ("Ürün satışı", "income"),
-             ("Diğer gelirler", "income"), ("Kira", "expense"),
-             ("Faturalar", "expense"), ("Ulaşım", "expense"),
-             ("Ekipman", "expense"), ("Personel", "expense"),
-             ("Diğer giderler", "expense")]
-    connection.executemany(
-        "INSERT OR IGNORE INTO categories (business_id, name, type) VALUES (?, ?, ?)",
-        [(business_id, name, kind) for name, kind in names],
-    )
 
 
 def password_rule_error(password):
