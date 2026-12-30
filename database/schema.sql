@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     business_id INTEGER NOT NULL UNIQUE REFERENCES businesses(id) ON DELETE CASCADE,
     session_key TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))), -- oturum çerezini bu kullanıcıya bağlar
+    recovery_code_hash TEXT, -- tek kullanımlık kurtarma kodunun özeti; NULL: kod alınmamış
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

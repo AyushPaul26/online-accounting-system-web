@@ -35,6 +35,7 @@ erDiagram
         TEXT password_hash
         INTEGER business_id FK
         TEXT session_key
+        TEXT recovery_code_hash "NULL olabilir"
         TEXT created_at
     }
     categories {
@@ -93,7 +94,7 @@ erDiagram
 
 - **Temel Adres (Base URL):** `http://127.0.0.1:5500`
 - **Veri Biçimi:** İstek ve yanıt gövdeleri `Content-Type: application/json` biçimindedir.
-- **Kimlik Doğrulama:** `register`, `login` ve `logout` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. hesap silinmişse veya şifre başka bir oturumdan değiştirilmişse) oturum temizlenir ve `401 Unauthorized` döner:
+- **Kimlik Doğrulama:** `register`, `login`, `recover` ve `logout` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. hesap silinmişse veya şifre başka bir oturumdan değiştirilmiş ya da kurtarma koduyla yenilenmişse) oturum temizlenir ve `401 Unauthorized` döner:
   ```json
   { "error": "Oturum açmanız gerekiyor." }
   ```
@@ -105,7 +106,7 @@ erDiagram
 ## 3. Kimlik Doğrulama (`Auth`) Uçları
 
 ### `POST /api/auth/register`
-Yeni kullanıcı ve işletme hesabı oluşturur, varsayılan gelir/gider kategorilerini tanımlar ve otomatik oturum açar.
+Yeni kullanıcı ve işletme hesabı oluşturur, varsayılan gelir/gider kategorilerini tanımlar ve otomatik oturum açar. Yanıttaki `recovery_code` yalnızca bir kez gösterilir (aşağıdaki **Kurtarma Kodu** bölümüne bakın).
 - **İstek Gövdesi:**
   ```json
   {
@@ -117,10 +118,11 @@ Yeni kullanıcı ve işletme hesabı oluşturur, varsayılan gelir/gider kategor
   ```json
   {
     "username": "atolye_user",
+    "recovery_code": "7K3M-Q9XT-04BD-WZ5H",
     "message": "Kayıt başarılı. Hesabınız açılıyor…"
   }
   ```
-- **Şifre Kuralı:** 8–128 karakter; uymayan şifre `400` alır. Aynı kural şifre değiştirmede de geçerlidir.
+- **Şifre Kuralı:** 8–128 karakter; uymayan şifre `400` alır. Aynı kural şifre değiştirmede ve hesap kurtarmada da geçerlidir.
 
 ### `POST /api/auth/login`
 Mevcut kullanıcı ile oturum açar.
@@ -136,15 +138,39 @@ Oturumdaki kullanıcının şifresini değiştirir. İsteği yapan oturum açık
 - **Geçersiz İstek (`400 Bad Request`):** Gövde JSON nesnesi değilse, alanlardan biri eksikse veya metin değilse, yeni şifre kayıttaki şifre kuralına uymuyorsa ya da mevcut şifreyle aynıysa.
 - **Oturum Yok (`401 Unauthorized`):** `{"error": "Oturum açmanız gerekiyor."}`
 - **Mevcut Şifre Hatalı (`403 Forbidden`):** `{"error": "Mevcut şifre hatalı."}`. Hiçbir şey değişmez. Aynı anda gelen iki değiştirme isteğinden yalnızca biri başarılı olur, diğeri de bu yanıtı alır.
-- **Çok Fazla Hatalı Deneme (`429 Too Many Requests`):** `Retry-After` başlığıyla döner. Hesap başına dakikada 10 hatalı mevcut şifre denemesine izin verilir; istek hangi adresten veya oturumdan gelirse gelsin aynı sayaç kullanılır. Diğer yanıtlar sayılmaz.
+- **Çok Fazla Hatalı Deneme (`429 Too Many Requests`):** `Retry-After` başlığıyla döner. Hesap başına dakikada 10 hatalı mevcut şifre denemesine izin verilir; istek hangi adresten veya oturumdan gelirse gelsin aynı sayaç kullanılır. Sayaç `POST /api/auth/recovery-code` ile ortaktır. Diğer yanıtlar sayılmaz.
+
+Şifre değiştirmek kurtarma kodunu geçersiz kılmaz.
+
+### Kurtarma Kodu
+Şifresini unutan kullanıcının hesabına dönmesini sağlayan tek kullanımlık koddur. Biçimi `XXXX-XXXX-XXXX-XXXX` şeklindedir (80 bit rastgele; I, L, O ve U harfleri kullanılmaz). Girişte büyük/küçük harf, boşluk ve tire önemsizdir; `O` sıfır, `I` ve `L` bir sayılır. Sunucu kodun yalnızca özetini saklar, bu yüzden kod sonradan yeniden gösterilemez. Kod içeren yanıtlar `Cache-Control: no-store` başlığıyla gönderilir. Kodu kaybolan veya hiç alınmamış bir hesap, şifresi de unutulmuşsa bu yolla kurtarılamaz.
+
+### `POST /api/auth/recovery-code`
+Oturumdaki kullanıcıya yeni bir kurtarma kodu oluşturur; varsa eski kod geçersiz olur.
+- **İstek Gövdesi:** `{"current_password": "eskisifre123"}`
+- **Başarılı Yanıt (`200 OK`):** `{"recovery_code": "7K3M-Q9XT-04BD-WZ5H", "message": "Yeni kurtarma kodunuz oluşturuldu. Eski kod artık geçersiz."}`. Hesabın daha önce kodu yoksa mesaj `Kurtarma kodunuz oluşturuldu.` olur.
+- **Geçersiz İstek (`400 Bad Request`):** Gövde JSON nesnesi değilse veya `current_password` eksikse ya da metin değilse.
+- **Oturum Yok (`401 Unauthorized`):** `{"error": "Oturum açmanız gerekiyor."}`
+- **Mevcut Şifre Hatalı (`403 Forbidden`):** `{"error": "Mevcut şifre hatalı."}`. Eski kod geçerli kalır.
+- **Çakışma (`409 Conflict`):** Kod aynı anda başka bir istekle yenilendiyse döner; diğer isteğin döndürdüğü kod geçerlidir.
+- **Çok Fazla Hatalı Deneme (`429 Too Many Requests`):** Şifre değiştirmeyle ortak sayaç: hesap başına dakikada toplam 10 hatalı mevcut şifre.
+
+### `POST /api/auth/recover`
+Kurtarma koduyla yeni şifre belirler; oturum gerekmez. İsteği yapan tarayıcıda oturum açılır, kullanıcının önceki bütün oturumları kapanır ve kullanılan kodun yerine yeni bir kod verilir.
+- **İstek Gövdesi:** `{"username": "atolye_user", "recovery_code": "7K3M-Q9XT-04BD-WZ5H", "new_password": "yenisifre456"}`
+- **Başarılı Yanıt (`200 OK`):** `{"username": "atolye_user", "recovery_code": "<yeni kod>", "message": "Şifreniz yenilendi. Yeni kurtarma kodunuzu saklayın."}`
+- **Geçersiz İstek (`400 Bad Request`):** Gövde JSON nesnesi değilse, alanlardan biri eksikse veya metin değilse ya da yeni şifre kurala uymuyorsa. Kullanıcı aranmadan önce denetlenir.
+- **Hatalı Bilgi (`403 Forbidden`):** `{"error": "Kullanıcı adı veya kurtarma kodu hatalı."}`. Kullanıcı yoksa, kodu yoksa, kod yanlışsa veya daha önce kullanılmışsa yanıt aynıdır.
+- **Demo Hesabı (`403 Forbidden`):** `HESAP_HTTPS=1` iken şifresi hâlâ varsayılan demo şifresi olan hesap kurtarma koduyla da açılamaz.
+- **Çok Fazla Hatalı Deneme (`429 Too Many Requests`):** `Retry-After` başlığıyla döner. Girişteki gibi bir adresten aynı kullanıcı adına dakikada 10, bütün kullanıcı adlarına toplam 50 hatalı denemeye izin verilir; yalnızca `403` yanıtları sayılır.
 
 ### `POST /api/auth/logout`
 Aktif oturumu sonlandırır.
 - **Başarılı Yanıt (`200 OK`):** `{"ok": true}`
 
 ### `GET /api/auth/me`
-Oturumdaki kullanıcıyı ve **kendi işletmesinin adını** döner (kenar çubuğunda gösterilir). Oturum yoksa `401`.
-- **Başarılı Yanıt (`200 OK`):** `{"username": "user", "business_name": "Atölye İşletmem"}`
+Oturumdaki kullanıcıyı, **kendi işletmesinin adını** (kenar çubuğunda gösterilir) ve kurtarma kodu olup olmadığını döner. Oturum yoksa `401`.
+- **Başarılı Yanıt (`200 OK`):** `{"username": "user", "business_name": "Atölye İşletmem", "has_recovery_code": false}`
 
 ---
 
