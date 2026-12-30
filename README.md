@@ -15,7 +15,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Fatura tahsilatı (`invoice_payments`) girildiğinde otomatik olarak gelir (`income`) hareketi oluşturma.
 - **Chart.js** grafikleri (sütun, çizgi, halka) için 12 aylık gelir/gider/kâr-zarar serisi ve kategori bazlı gider dağılımı analitik API'si. Grafikler açık/koyu temaya göre yeniden renklenir.
 - Gelir-gider ve fatura listelerini Microsoft Excel uyumlu CSV (UTF-8 BOM) ve A4 PDF formatında dışa aktarma.
-- Sunum ve geliştirme için tek komutla 12 aylık zengin demo verisi yükleme (`database/seed_demo.py`).
+- Sunum ve geliştirme için tek komutla demo hesabı ve 12 aylık zengin demo verisi yükleme (`database/seed_demo.py`).
 - Tercihi tarayıcıda hatırlanan açık ve koyu tema, mobil uyumlu arayüz.
 
 ## Teknolojiler
@@ -47,6 +47,8 @@ Sunum veya geliştirme ortamında demo hesabını ve 12 aylık örnek verileri y
 ```powershell
 python database/seed_demo.py
 ```
+
+> **Uyarı:** Demo işletmesinde kayıt varsa komut hiçbir şeyi değiştirmeden durur. `python database/seed_demo.py --reset` ise demo işletmesinin **bütün müşteri, fatura, tahsilat ve işlemlerini siler** ve örnek veriyi yeniden yükler. Silmeden önce veritabanının tam kopyası `database/backups/` klasörüne alınır (bu klasör Git'e eklenmez). Geri dönmek için sunucuyu durdurup yedeği `database/hesap.db` üzerine kopyalayın. Diğer hesapların kayıtlarına dokunulmaz.
 
 Tarayıcıda [http://127.0.0.1:5500](http://127.0.0.1:5500) adresini açın. Uygulamayı `python -m http.server` veya Live Server ile başlatmayın; arayüzün kayıt API'si Flask sunucusu üzerinden çalışır.
 

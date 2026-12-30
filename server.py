@@ -16,7 +16,7 @@ import time
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from database.init_db import DEMO_PASSWORD, migrate_schema
+from database.init_db import DEMO_PASSWORD, check_password, migrate_schema
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -252,17 +252,6 @@ def hash_password(password):
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 260_000).hex()
     return f"pbkdf2_sha256$260000${salt}${digest}"
-
-
-def check_password(password_hash, password):
-    try:
-        algorithm, rounds, salt, expected = password_hash.split("$", 3)
-        if algorithm != "pbkdf2_sha256":
-            return False
-        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), int(rounds)).hex()
-        return secrets.compare_digest(actual, expected)
-    except (ValueError, TypeError):
-        return False
 
 
 def db():

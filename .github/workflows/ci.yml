@@ -34,6 +34,10 @@ jobs:
         run: |
           python database/init_db.py
           python database/seed_demo.py
+          # Kayıt varken --reset olmadan durmalı; --reset önce yedek almalı
+          if python database/seed_demo.py; then echo "seed_demo.py mevcut kayıtları korumadı"; exit 1; fi
+          python database/seed_demo.py --reset
+          test -n "$(ls database/backups/*.db)"
 
       - name: Run automated integration test suite
         run: |

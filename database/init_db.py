@@ -22,6 +22,17 @@ def hash_password(password: str) -> str:
     return f"pbkdf2_sha256$260000${salt}${digest}"
 
 
+def check_password(password_hash: str, password: str) -> bool:
+    try:
+        algorithm, rounds, salt, expected = password_hash.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), int(rounds)).hex()
+        return secrets.compare_digest(actual, expected)
+    except (ValueError, TypeError):
+        return False
+
+
 _LEGACY_VAT_ITEM = re.compile(r"^KDV \(%(1|10|20)\)$")
 
 

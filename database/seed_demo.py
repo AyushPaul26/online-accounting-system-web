@@ -1,7 +1,10 @@
 """Populate the SQLite database with rich demo/presentation data for Hesap."""
 
-from datetime import date
+import argparse
+from contextlib import closing
+from datetime import date, datetime
 from pathlib import Path
+import secrets
 import sqlite3
 import sys
 
@@ -11,7 +14,8 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from database.init_db import (
-    DB_PATH, DEMO_PASSWORD, DEMO_USERNAME, SCHEMA_PATH, hash_password, migrate_schema,
+    DB_PATH, DEMO_PASSWORD, DEMO_USERNAME, SCHEMA_PATH,
+    check_password, hash_password, migrate_schema,
 )
 
 
@@ -27,21 +31,45 @@ STARTER_CATEGORIES = [
     ("Diğer giderler", "expense"),
 ]
 
+# Silme sırası yabancı anahtarlara göredir; fatura kalemleri faturayla birlikte silinir.
+RECORD_TABLES = ("invoice_payments", "invoices", "customers", "transactions")
 
-def ensure_base_setup(connection: sqlite3.Connection) -> int:
-    """Ensure schema, default business, demo user, and categories exist."""
+
+class SeedError(Exception):
+    """The script stopped without changing any record; the message is for the user."""
+
+
+def ensure_schema(connection: sqlite3.Connection) -> None:
     connection.execute("PRAGMA foreign_keys = ON")
     connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     migrate_schema(connection)
-    connection.execute(
-        "INSERT INTO businesses (name) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM businesses)",
-        ("Atölye İşletmem",),
-    )
-    business_id = connection.execute("SELECT id FROM businesses ORDER BY id LIMIT 1").fetchone()[0]
-    connection.execute(
-        "INSERT OR IGNORE INTO users (username, password_hash, business_id) VALUES (?, ?, ?)",
-        (DEMO_USERNAME, hash_password(DEMO_PASSWORD), business_id),
-    )
+    connection.commit()
+
+
+def ensure_demo_account(connection: sqlite3.Connection) -> int:
+    """Return the demo user's own business, creating both when missing.
+
+    Demo data never goes into another account: the first business in the file may
+    belong to a real user, and somebody may have registered the name themselves.
+    """
+    user = connection.execute(
+        "SELECT business_id, password_hash FROM users WHERE username = ?", (DEMO_USERNAME,)
+    ).fetchone()
+    if user is None:
+        business_id = connection.execute(
+            "INSERT INTO businesses (name) VALUES (?)", ("Atölye İşletmem",)
+        ).lastrowid
+        connection.execute(
+            "INSERT INTO users (username, password_hash, business_id, session_key) VALUES (?, ?, ?, ?)",
+            (DEMO_USERNAME, hash_password(DEMO_PASSWORD), business_id, secrets.token_hex(16)),
+        )
+    elif check_password(user["password_hash"], DEMO_PASSWORD):
+        business_id = user["business_id"]
+    else:
+        raise SeedError(
+            f"'{DEMO_USERNAME}' adlı hesabın şifresi demo şifresi değil; bu gerçek bir hesap olabilir. "
+            "Hiçbir kayıt değiştirilmedi."
+        )
     connection.executemany(
         "INSERT OR IGNORE INTO categories (business_id, name, type) VALUES (?, ?, ?)",
         [(business_id, name, kind) for name, kind in STARTER_CATEGORIES],
@@ -49,20 +77,49 @@ def ensure_base_setup(connection: sqlite3.Connection) -> int:
     return business_id
 
 
-def seed_demo_data(db_path: Path = DB_PATH, reset: bool = True) -> dict:
-    """Insert 12 months of transactions, customers, invoices, items, and payments."""
+def has_records(connection: sqlite3.Connection, business_id: int) -> bool:
+    return any(
+        connection.execute(f"SELECT 1 FROM {table} WHERE business_id = ? LIMIT 1", (business_id,)).fetchone()
+        for table in RECORD_TABLES
+    )
+
+
+def backup_database(db_path: Path) -> Path:
+    """Copy the whole database into ``backups/`` next to it and return the new file."""
+    folder = Path(db_path).parent / "backups"
+    folder.mkdir(exist_ok=True)
+    target_path = folder / f"{Path(db_path).stem}-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
+    with closing(sqlite3.connect(db_path)) as source, closing(sqlite3.connect(target_path)) as target:
+        source.backup(target)
+    return target_path
+
+
+def seed_demo_data(db_path: Path = DB_PATH, reset: bool = False) -> dict:
+    """Insert 12 months of transactions, customers, invoices, items, and payments.
+
+    Raises ``SeedError`` when the demo business already has records, unless
+    ``reset`` is set; then the database is backed up before they are deleted.
+    """
     year = date.today().year
+    backup_path = None
     connection = sqlite3.connect(db_path)
     connection.row_factory = sqlite3.Row
     try:
-        business_id = ensure_base_setup(connection)
+        ensure_schema(connection)
+        # Kontrol, yedek ve silme arasında başka bir işlem yazamasın.
+        connection.execute("BEGIN IMMEDIATE")
+        business_id = ensure_demo_account(connection)
 
-        if reset:
-            # Mevcut işletme kayıtlarını temizle (yeniden çalıştırılabilirlik için)
-            connection.execute("DELETE FROM invoice_payments WHERE business_id = ?", (business_id,))
-            connection.execute("DELETE FROM invoices WHERE business_id = ?", (business_id,))
-            connection.execute("DELETE FROM customers WHERE business_id = ?", (business_id,))
-            connection.execute("DELETE FROM transactions WHERE business_id = ?", (business_id,))
+        if has_records(connection, business_id):
+            if not reset:
+                raise SeedError(
+                    "Demo işletmesinde kayıt var; hiçbir şey silinmedi. "
+                    "Kayıtları silip örnek veriyi yeniden yüklemek için komutu --reset ile çalıştırın "
+                    "(önce otomatik yedek alınır)."
+                )
+            backup_path = backup_database(db_path)
+            for table in RECORD_TABLES:
+                connection.execute(f"DELETE FROM {table} WHERE business_id = ?", (business_id,))
 
         # Kategori ID haritasını çıkar
         cat_rows = connection.execute(
@@ -265,13 +322,26 @@ def seed_demo_data(db_path: Path = DB_PATH, reset: bool = True) -> dict:
             "invoices": inv_count,
             "payments": pay_count,
             "transactions": tx_count,
+            "backup": backup_path,
         }
     finally:
         connection.close()
 
 
-if __name__ == "__main__":
-    stats = seed_demo_data()
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Demo hesabını ve 12 aylık örnek verileri yükler.")
+    parser.add_argument(
+        "--reset", action="store_true",
+        help="demo işletmesinin mevcut kayıtlarını yedek aldıktan sonra silip yeniden yükler",
+    )
+    args = parser.parse_args(argv)
+    try:
+        stats = seed_demo_data(DB_PATH, reset=args.reset)
+    except (SeedError, OSError, sqlite3.Error) as error:
+        print(f"Demo verileri yüklenmedi: {error}", file=sys.stderr)
+        return 1
+    if stats["backup"]:
+        print(f"Silmeden önce yedek alındı: {stats['backup']}")
     print(
         f"Demo verileri başarıyla yüklendi ({DB_PATH}):\n"
         f"  - Müşteriler : {stats['customers']}\n"
@@ -280,3 +350,8 @@ if __name__ == "__main__":
         f"  - İşlemler   : {stats['transactions']}\n"
         f"Giriş bilgileri -> Kullanıcı adı: {DEMO_USERNAME} | Şifre: {DEMO_PASSWORD}"
     )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
