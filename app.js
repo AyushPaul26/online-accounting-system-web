@@ -5,7 +5,8 @@ const importDeclinedKey = "hesap.import-declined";
 const monthNames=["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
 const $ = (id) => document.getElementById(id);
 const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY" }).format(cents / 100);
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+const timeZone = "Europe/Istanbul";
+const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); // sv-SE: YYYY-AA-GG
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
 let records = [], customers = [], invoices = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, currentRoute = null, dashboardRequest = null;
 const themeButton = $("theme-toggle");
@@ -151,8 +152,7 @@ function renderCustomers() {
   const name=cell(customer.name,"customer-name-cell"); name.setAttribute("data-label","Ad / Ünvan");
   const email=cell(customer.email||"—"); email.setAttribute("data-label","E-posta");
   const phone=cell(customer.phone||"—"); phone.setAttribute("data-label","Telefon");
-  const created=customer.created_at?.slice(0,10)||"";
-  const added=cell(created?new Intl.DateTimeFormat("tr-TR").format(new Date(`${created}T12:00:00`)):"—"); added.setAttribute("data-label","Eklenme tarihi");
+  const added=cell(formatTimestamp(customer.created_at)); added.setAttribute("data-label","Eklenme tarihi");
   const actions=cell(""); actions.className="customer-actions-cell";
   for(const [label,handler] of [["Düzenle",()=>openCustomerDialog(customer)],["Sil",()=>openCustomerDeleteDialog(customer)]]){
    const button=document.createElement("button"); button.type="button"; button.textContent=label; button.className=`row-action ${label==="Sil"?"delete":""}`; button.setAttribute("aria-label",`${customer.name}: ${label}`); button.addEventListener("click",handler); actions.append(button);
@@ -211,6 +211,8 @@ $("customer-delete-confirm").addEventListener("click",async()=>{
 });
 
 function formatDate(value){return value?new Intl.DateTimeFormat("tr-TR").format(new Date(`${value.slice(0,10)}T12:00:00`)):"—";}
+// created_at sunucudan UTC gelir ("YYYY-MM-DD HH:MM:SS"); Türkiye tarihine çevrilir. Saatsiz tarihler formatDate ile kaydırılmadan yazılır.
+function formatTimestamp(value){return value?new Intl.DateTimeFormat("tr-TR",{timeZone}).format(new Date(`${value.replace(" ","T")}Z`)):"—";}
 function invoiceStatusLabel(status){return({unpaid:"Ödenmedi",partially_paid:"Kısmi ödendi",paid:"Ödendi",cancelled:"İptal"})[status]||status;}
 function invoiceStatusClass(status){return({unpaid:"unpaid",partially_paid:"partial",paid:"paid",cancelled:"cancelled",overdue:"overdue"})[status]||"";}
 function invoiceDisplayStatus(invoice){return invoice.is_overdue?"overdue":invoice.status;}
@@ -382,10 +384,10 @@ $("invoice-form").addEventListener("submit",async event=>{
 });
 
 function setupDashboardFilters(){
- const monthSelect=$("dashboard-month"),yearSelect=$("dashboard-year"),now=new Date();
+ const monthSelect=$("dashboard-month"),yearSelect=$("dashboard-year"),[currentYear,currentMonth]=today().split("-").map(Number);
  monthSelect.replaceChildren(...monthNames.map((name,index)=>new Option(name,String(index+1))));
- const currentYear=now.getFullYear();yearSelect.replaceChildren(...Array.from({length:7},(_,index)=>currentYear+1-index).map(year=>new Option(String(year),String(year))));
- monthSelect.value=String(now.getMonth()+1);yearSelect.value=String(currentYear);
+ yearSelect.replaceChildren(...Array.from({length:7},(_,index)=>currentYear+1-index).map(year=>new Option(String(year),String(year))));
+ monthSelect.value=String(currentMonth);yearSelect.value=String(currentYear);
 }
 function compactMoney(cents){return new Intl.NumberFormat("tr-TR",{notation:"compact",maximumFractionDigits:1}).format(cents/100);}
 const charts={};

@@ -95,5 +95,13 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertEqual(APP_JS.count("localStorage.removeItem(storageKey)"), 1)
 
 
+    def test_dates_follow_turkey_time(self):
+        self.assertIn('const timeZone = "Europe/Istanbul";', APP_JS)
+        self.assertIn("formatTimestamp(customer.created_at)", APP_JS)
+        self.assertNotIn("created_at?.slice", APP_JS)
+        # "Bugün" yalnızca today() ile alınır; tarayıcının saat dilimine göre gün/ay/yıl okunmaz.
+        self.assertNotRegex(APP_JS, r"\.get(FullYear|Month|Date)\(\)")
+
+
 if __name__ == "__main__":
     unittest.main()
