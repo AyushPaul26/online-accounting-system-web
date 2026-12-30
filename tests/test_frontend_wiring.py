@@ -76,5 +76,12 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertIn("if(request.signal.aborted)return;", source)
 
 
+    def test_add_customer_link_closes_the_invoice_dialog(self):
+        self.assertIn('id="invoice-add-customer"', INDEX_HTML)
+        source = APP_JS[APP_JS.index('$("invoice-add-customer").addEventListener("click"'):]
+        source = source[:source.index("\n});")]
+        self.assertLess(source.index('$("invoice-dialog").close()'), source.index("openCustomerDialog()"))
+
+
 if __name__ == "__main__":
     unittest.main()

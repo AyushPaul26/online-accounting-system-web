@@ -329,6 +329,10 @@ function openInvoicePayment(invoice){
 for(const id of ["invoice-add-button","invoice-empty-add"])$(id).addEventListener("click",()=>openInvoiceDialog());
 for(const id of ["invoice-close-dialog","invoice-cancel-dialog"])$(id).addEventListener("click",()=>$("invoice-dialog").close());
 $("invoice-add-item").addEventListener("click",()=>addInvoiceItem());
+$("invoice-add-customer").addEventListener("click",event=>{
+ event.preventDefault(); $("invoice-dialog").close(); location.hash="customers"; renderRoute();
+ $("customer-add-button").focus(); openCustomerDialog();
+});
 $("invoice-vat-enabled").addEventListener("change",()=>{$("vat-rate-wrap").hidden=!$("invoice-vat-enabled").checked;updateInvoiceTotals();});
 $("invoice-vat-rate").addEventListener("change",updateInvoiceTotals);
 $("invoice-issue-date").addEventListener("change",()=>{$("invoice-due-date").min=$("invoice-issue-date").value;if($("invoice-due-date").value<$("invoice-issue-date").value)$("invoice-due-date").value=$("invoice-issue-date").value;});
