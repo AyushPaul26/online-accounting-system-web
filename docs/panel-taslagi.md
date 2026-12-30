@@ -11,7 +11,7 @@ Gösterilen kâr/zarar, bu takip yönteminin dönem farkıdır; resmî muhasebe 
 
 ```text
 Sol menü       ÖZET PANELİ                   [Ay seçimi: Ekim 2026]
-               [Gelir ekle] [Gider ekle] [Fatura oluştur]
+               [Gelir ekle] [Gider ekle] [Fatura oluştur] [Raporlar]
 
                Toplam gelir | Toplam gider | Dönem farkı | Bekleyen tahsilat
 
@@ -31,7 +31,7 @@ Mobilde kartlar ve bölümler alt alta yerleşir. Görsel uygulama aşamasında 
 - Kâr/zarar (dönem farkı): Gelir eksi gider. Örnek: 17.000 TL. Negatifse zarar etiketi gösterilir.
 - Bekleyen tahsilat: Bugün itibarıyla tüm ödeme bekleyen faturaların toplamı. Örnek: 12.000 TL. Ay filtresinden bağımsız olduğu kartta açıkça yazılır.
 
-İlk üç kart aynı ay filtresini kullanır. Kartlara tıklanınca ilgili filtrelenmiş liste açılır.
+İlk üç kart aynı ay filtresini kullanır. Kartlara tıklanınca ilgili filtrelenmiş liste açılır: ilk üç kart seçili ayın gelirlerini, giderlerini veya bütün işlemlerini; bekleyen tahsilat kartı ödeme bekleyen bütün faturaları gösterir.
 
 ## Grafikler
 

@@ -34,3 +34,19 @@ def validate_month(text):
     except ValueError:
         pass
     raise ValueError("Ay YYYY-AA biçiminde olmalıdır.")
+
+
+def validate_date(text, message):
+    """Return ``text`` when it is a real date as YYYY-MM-DD; raise ValueError with ``message`` otherwise."""
+    try:
+        if date.fromisoformat(text).isoformat() == text:
+            return text
+    except ValueError:
+        pass
+    raise ValueError(message)
+
+
+def date_text(iso_date):
+    """2026-01-31 as 31.01.2026."""
+    year, month, day = iso_date.split("-")
+    return f"{day}.{month}.{year}"

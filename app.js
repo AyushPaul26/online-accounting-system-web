@@ -9,7 +9,7 @@ const currency = (cents) => new Intl.NumberFormat("tr-TR", { style: "currency", 
 const timeZone = "Europe/Istanbul";
 const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); // sv-SE: YYYY-AA-GG
 const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
-let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, activeRefundInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, customerRequest = null, companyRequest = null, companySave = null;
+let categories = [], categoryRequest = null, activeCategory = null, customers = [], customersLoaded = false, editingId = null, editingCustomerId = null, deletingCustomer = null, activePaymentInvoice = null, activeRefundInvoice = null, editingInvoiceId = null, lastDashboard = null, toastTimer, announceTimer, currentRoute = null, dashboardRequest = null, reportRequest = null, customerRequest = null, companyRequest = null, companySave = null;
 const pageSize = 50; // listelerde sayfa başına kayıt
 const vatRates = [0, 1, 10, 20];
 const quantityUnits = ["adet", "saat", "gün", "ay", "kg", "gram", "litre", "metre", "m²", "paket"]; // hesap/invoices.py ile aynı
@@ -287,6 +287,7 @@ const pages = {
  transactions: { title:"Gelir-Giderler", eyebrow:"MALİ HAREKETLER", subtitle:"İşletmenizin gelir ve gider kayıtlarını yönetin." },
  invoices: { title:"Faturalar", eyebrow:"SATIŞ VE TAHSİLAT", subtitle:"Fatura ve tahsilat işlemlerinizi takip edin." },
  customers: { title:"Müşteriler", eyebrow:"MÜŞTERİ YÖNETİMİ", subtitle:"Müşteri bilgilerinizi tek yerde düzenleyin." },
+ reports: { title:"Raporlar", eyebrow:"DÖNEM RAPORLARI", subtitle:"Seçtiğiniz tarih aralığının özetini görün ve dosya olarak indirin." },
  settings: { title:"İşletme Ayarları", eyebrow:"AYARLAR", subtitle:"İşletmenize ait bilgileri düzenleyin." },
 };
 const sidebar = $("sidebar"), sidebarToggle = $("sidebar-toggle"), sidebarBackdrop = $("sidebar-backdrop");
@@ -304,6 +305,7 @@ function renderRoute() {
  if(route==="dashboard"&&currentRoute!=="dashboard")loadDashboard();
  if(lists[route]&&currentRoute!==route)lists[route].load();
  if(route==="invoices"&&currentRoute!=="invoices")loadCustomerOptions();
+ if(route==="reports"&&currentRoute!=="reports")loadReport();
  if(route==="settings"&&currentRoute!=="settings")loadCompany();
  if(route==="transactions"&&currentRoute!=="transactions")loadCategories();
  currentRoute=route;
@@ -320,7 +322,13 @@ $("dashboard-retry").addEventListener("click",retryDashboard);
 $("quick-income").addEventListener("click",()=>openForm(null,"income","Yeni gelir ekle"));
 $("quick-expense").addEventListener("click",()=>openForm(null,"expense","Yeni gider ekle"));
 $("quick-invoice").addEventListener("click",()=>{location.hash="invoices";});
-$("dashboard-pdf-button").addEventListener("click",downloadDashboardPdf);
+// Özet kartları bağlantıdır: tıklanınca önce filtreler yazılır, sonra bağlantı sayfayı açar ve liste bir kez yüklenir.
+function presetFilters(filters,values){for(const [name,id] of Object.entries(filters))$(id).value=values[name]||"";}
+const dashboardMonth=()=>`${$("dashboard-year").value}-${$("dashboard-month").value.padStart(2,"0")}`;
+for(const [card,type] of [["card-income","income"],["card-expense","expense"],["card-net",""]])$(card).addEventListener("click",()=>presetFilters(transactionFilters,{type,month:dashboardMonth()}));
+$("card-pending").addEventListener("click",()=>presetFilters(invoiceFilters,{status:"open"}));
+$("dashboard-reports-button").addEventListener("click",()=>{setReportMonths(dashboardMonth());location.hash="reports";});
+setupReports();
 if(!location.hash)history.replaceState(null,"",`${location.pathname}${location.search}#dashboard`);
 renderRoute();
 offerLegacyImport();
@@ -681,7 +689,7 @@ function drawDashboardCharts(){
 }
 function renderDashboardTables(lists){
  const recent=$("dashboard-recent-rows");recent.replaceChildren();
- for(const record of lists.recent_transactions){const row=document.createElement("tr"),description=cell("");const title=document.createElement("strong"),sub=document.createElement("small");title.textContent=record.description;sub.textContent=record.category;description.append(title,sub);const dateCell=cell(formatDate(record.date));const amountCell=cell(`${record.type==="income"?"+":"−"}${currency(record.cents)}`,`amount-cell ${record.type==="income"?"dashboard-income-text":"dashboard-expense-text"}`);row.append(description,dateCell,amountCell);recent.append(row);}
+ for(const record of lists.recent_transactions){const row=document.createElement("tr"),description=cell("","recent-description");const title=document.createElement("strong"),sub=document.createElement("small");title.textContent=record.description;sub.textContent=record.category;description.append(title,sub);const dateCell=cell(formatDate(record.date),"recent-date");const amountCell=cell(`${record.type==="income"?"+":"−"}${currency(record.cents)}`,`amount-cell ${record.type==="income"?"dashboard-income-text":"dashboard-expense-text"}`);row.append(description,dateCell,amountCell);recent.append(row);}
  $("dashboard-recent-empty").hidden=lists.recent_transactions.length>0;
  const pending=$("dashboard-pending-rows");pending.replaceChildren();
  for(const invoice of lists.pending_invoices){const row=document.createElement("tr"),name=cell("");name.className="pending-invoice-name";const customer=document.createElement("strong"),number=document.createElement("small");customer.textContent=invoice.customer_name;number.textContent=invoice.invoice_number;name.append(customer,number);const due=cell("");const dueLabel=document.createElement("span");dueLabel.textContent=formatDate(invoice.due_date);if(invoice.is_overdue){due.className="overdue-date-cell";const late=document.createElement("small");late.textContent="Gecikmiş";due.append(dueLabel," ",late);}else due.append(dueLabel);const remaining=cell(currency(invoice.remaining_cents),"amount-cell");row.append(name,due,remaining);row.tabIndex=0;row.setAttribute("role","button");row.setAttribute("aria-label",`${invoice.invoice_number}, ${invoice.customer_name}, vade ${formatDate(invoice.due_date)}${invoice.is_overdue?", gecikmiş":""}, kalan ${currency(invoice.remaining_cents)}, ayrıntıyı aç`);row.addEventListener("click",()=>openInvoiceDetail(invoice.id));row.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();openInvoiceDetail(invoice.id);}});pending.append(row);}
@@ -712,22 +720,38 @@ async function retryDashboard(){
  if(document.activeElement===document.body)($("dashboard-retry").hidden?$("dashboard-month"):$("dashboard-retry")).focus();
 }
 
-async function downloadDashboardPdf(){
- const button=$("dashboard-pdf-button"),label=button.textContent,year=$("dashboard-year").value,month=$("dashboard-month").value;
- button.disabled=true;button.textContent="PDF hazırlanıyor…";
- try{
-  const response=await fetch(`/api/reports/summary/pdf?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`);
-  if(response.status===401){location.href="/giris";return;}
-  if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error||"PDF raporu oluşturulamadı.");}
-  const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement("a");
-  link.href=url;link.download=`mali_ozet_${year}_${String(month).padStart(2,"0")}.pdf`;
-  document.body.append(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1500);
-  notify("PDF raporu indirildi.");
- }catch(error){notify(error.message);}
- finally{button.disabled=false;button.textContent=label;}
+function setReportMonths(first,last=first){ // YYYY-AA: ilk ayın başından son ayın sonuna
+ const [year,month]=last.split("-").map(Number);
+ $("report-from").value=`${first}-01`;$("report-to").value=`${last}-${new Date(Date.UTC(year,month,0)).getUTCDate()}`;
 }
-
+function setupReports(){
+ const thisMonth=()=>today().slice(0,7), lastMonth=()=>{const [year,month]=thisMonth().split("-").map(Number);return new Date(Date.UTC(year,month-2,1)).toISOString().slice(0,7);};
+ for(const [id,months] of [["report-this-month",()=>[thisMonth()]],["report-last-month",()=>[lastMonth()]],["report-this-year",()=>[`${today().slice(0,4)}-01`,`${today().slice(0,4)}-12`]]])$(id).addEventListener("click",()=>{setReportMonths(...months());loadReport();});
+ for(const id of ["report-from","report-to"])$(id).addEventListener("change",loadReport);
+ const range=(from,to)=>new URLSearchParams({[from]:$("report-from").value,[to]:$("report-to").value});
+ $("report-pdf").addEventListener("click",event=>downloadReport(`/api/reports/summary/pdf?${range("date_from","date_to")}`,"mali_ozet.pdf",event.currentTarget,"Hazırlanıyor…","PDF raporu indirildi."));
+ $("report-transactions").addEventListener("click",event=>downloadReport(`/api/reports/transactions/export?${range("date_from","date_to")}`,"hesap_islemler.csv",event.currentTarget,"Hazırlanıyor…","İşlemler CSV olarak indirildi."));
+ $("report-invoices").addEventListener("click",event=>downloadReport(`/api/reports/invoices/export?${range("issued_from","issued_to")}`,"hesap_faturalar.csv",event.currentTarget,"Hazırlanıyor…","Faturalar CSV olarak indirildi."));
+ setReportMonths(thisMonth());
+}
+function showReport({period,cards,charts:{monthly_series:series,categories_breakdown:breakdown}}){
+ for(const name of ["income","expense","net"])$(`report-${name}`).textContent=currency(cards[`${name}_cents`]);
+ $("report-count").textContent=numberText(period.transaction_count);$("report-net").classList.toggle("negative-total",cards.net_cents<0);
+ $("report-net-caption").textContent=cards.net_cents<0?"Gelir − gider · zarar":cards.net_cents>0?"Gelir − gider · kâr":"Gelir ve gider dengede";
+ // Tek tam ay seçilince sunucu karşılaştırma için bütün yılı verir.
+ $("report-months-caption").textContent=series.length===12&&!period.title.includes("–")?`${series[0].year} yılının ayları`:period.title;$("report-categories-caption").textContent=period.title;
+ const fill=(id,rows)=>$(id).replaceChildren(...rows.map(cells=>{const row=document.createElement("tr");row.append(...cells.map((text,index)=>cell(text,index?"amount-cell":"")));return row;}));
+ fill("report-month-rows",series.map(item=>[`${item.month_name} ${item.year}`,currency(item.income_cents),currency(item.expense_cents),currency(item.net_cents)]));
+ fill("report-category-rows",breakdown.map(item=>[item.category,currency(item.cents),`%${numberText(item.percentage)}`]));
+ $("report-category-empty").hidden=breakdown.length>0;
+}
+async function loadReport(){
+ const request=new AbortController(),errorBox=$("report-error"),params=new URLSearchParams({date_from:$("report-from").value,date_to:$("report-to").value});
+ reportRequest?.abort();reportRequest=request;
+ const finish=(message="")=>{errorBox.textContent=message;errorBox.hidden=!message;$("report-content").hidden=!!message;for(const id of ["report-pdf","report-transactions","report-invoices"])$(id).disabled=!!message;};
+ try{const report=await api(`/api/reports/summary?${params}`,{signal:request.signal});if(request.signal.aborted)return;showReport(report);finish();}
+ catch(error){if(!request.signal.aborted)finish(error.message);} // eski dönemin tutarları yeni tarihlerin altında kalmasın
+}
 function saveBlob(blob,name){
  const url=URL.createObjectURL(blob),link=document.createElement("a");
  link.href=url;link.download=name;document.body.append(link);link.click();link.remove();

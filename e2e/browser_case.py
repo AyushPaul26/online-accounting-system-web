@@ -37,6 +37,7 @@ PAGES = {
     "transactions": "Gelir-Giderler",
     "invoices": "Faturalar",
     "customers": "Müşteriler",
+    "reports": "Raporlar",
     "settings": "İşletme Ayarları",
 }
 

@@ -80,8 +80,8 @@ class LineVatCase(unittest.TestCase):
         self.assertEqual(list(response.get_json()), ["error"])
         return response.get_json()["error"]
 
-    def create(self, *items):
-        return self.ok(self.client.post("/api/invoices", json=self.body(list(items))), 201)
+    def create(self, *items, **extra):
+        return self.ok(self.client.post("/api/invoices", json={**self.body(list(items)), **extra}), 201)
 
     def pay(self, invoice_id, cents, status=201):
         response = self.client.post(

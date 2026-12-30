@@ -8,14 +8,14 @@ from urllib.parse import quote
 
 from flask import Blueprint, Response, jsonify, request, session
 
-from hesap.dates import today_local
+from hesap.dates import today_local, validate_date
 from hesap.db import db
 from hesap.invoices import (
     INVOICE_ORDER, INVOICE_SELECT, as_invoice_detail, invoice_filter, load_invoice,
 )
 from hesap.pdf import HAVE_REPORTLAB, generate_invoice_pdf, generate_summary_pdf
 from hesap.security import login_required
-from hesap.summary import load_summary
+from hesap.summary import load_report, month_range
 from hesap.transactions import TRANSACTION_COLUMNS, TRANSACTION_ORDER, TRANSACTION_TABLES, transaction_filter
 
 
@@ -143,36 +143,59 @@ def export_invoice_pdf(invoice_id):
     )
 
 
+MAX_REPORT_MONTHS = 24
+
+
+def report_range(args):
+    """Return (first day, last day) from ``date_from`` and ``date_to``, or from ``year`` and ``month``."""
+    if "date_from" not in args and "date_to" not in args:
+        today = today_local()
+        year = args.get("year", type=int) or today.year
+        month = args.get("month", type=int) or today.month
+        if not (2000 <= year <= 2100) or not (1 <= month <= 12):
+            raise ValueError("Geçersiz dönem parametreleri.")
+        return month_range(year, month)
+
+    date_from = validate_date(args.get("date_from", ""), "Başlangıç tarihi YYYY-AA-GG biçiminde olmalıdır.")
+    date_to = validate_date(args.get("date_to", ""), "Bitiş tarihi YYYY-AA-GG biçiminde olmalıdır.")
+    if not "2000" <= date_from[:4] <= date_to[:4] <= "2100" or date_from > date_to:
+        raise ValueError("Başlangıç tarihi bitiş tarihinden sonra olamaz ve yıllar 2000–2100 arasında olmalıdır.")
+    months = (int(date_to[:4]) - int(date_from[:4])) * 12 + int(date_to[5:7]) - int(date_from[5:7]) + 1
+    if months > MAX_REPORT_MONTHS:
+        raise ValueError(f"Rapor en fazla {MAX_REPORT_MONTHS} aylık bir dönem için hazırlanabilir.")
+    return date_from, date_to
+
+
+@bp.get("/api/reports/summary")
+@login_required
+def period_summary():
+    try:
+        date_from, date_to = report_range(request.args)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    with db() as connection:
+        return jsonify(load_report(connection, session["business_id"], date_from, date_to, today_local()))
+
+
 @bp.get("/api/reports/summary/pdf")
 @login_required
 def export_summary_pdf():
     if not HAVE_REPORTLAB:
         return jsonify(error="PDF servisi için 'reportlab' kütüphanesi kurulu olmalıdır."), 501
-
-    today = today_local()
-    year = request.args.get("year", type=int) or today.year
-    month = request.args.get("month", type=int) or today.month
-
-    if not (2000 <= year <= 2100) or not (1 <= month <= 12):
-        return jsonify(error="Geçersiz dönem parametreleri."), 400
+    try:
+        date_from, date_to = report_range(request.args)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
 
     business_id = session["business_id"]
-
     with db() as connection:
-        biz = connection.execute("SELECT name FROM businesses WHERE id = ?", (business_id,)).fetchone()
-        biz_name = biz["name"] if biz else "İşletmem"
-        summary = load_summary(connection, business_id, year, month, today)
+        business = connection.execute("SELECT name FROM businesses WHERE id = ?", (business_id,)).fetchone()
+        report = load_report(connection, business_id, date_from, date_to, today_local())
 
-    pdf_bytes = generate_summary_pdf(
-        biz_name, year, month, summary["cards"], summary["charts"]["categories_breakdown"],
-        monthly_series=summary["charts"]["monthly_series"],
-        recent_transactions=summary["lists"]["recent_transactions"],
-        pending_invoices=summary["lists"]["pending_invoices"],
-    )
-    filename = f"mali_ozet_{year}_{month:02d}.pdf"
-
+    whole_month = (date_from, date_to) == month_range(int(date_from[:4]), int(date_from[5:7]))
+    period = date_from[:7].replace("-", "_") if whole_month else f"{date_from}_{date_to}"
     return Response(
-        pdf_bytes,
+        generate_summary_pdf(business["name"] if business else "İşletmem", report, date_from[:7] if whole_month else None),
         mimetype="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+        headers={"Content-Disposition": f'attachment; filename="mali_ozet_{period}.pdf"'}
     )

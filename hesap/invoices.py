@@ -6,7 +6,7 @@ import re
 from flask import Blueprint, jsonify, request, session
 
 from hesap.billing import load_parties, store_parties
-from hesap.dates import today_local, validate_month
+from hesap.dates import today_local, validate_date, validate_month
 from hesap.db import MAX_INTEGER, db, lock_for_write, search_key, search_pattern
 from hesap.pagination import load_list, requested_page
 from hesap.pdf import fmt_tl
@@ -52,7 +52,7 @@ INVOICE_TABLES = """
 """
 INVOICE_SELECT = f"SELECT {INVOICE_COLUMNS} {INVOICE_TABLES}"
 INVOICE_ORDER = "ORDER BY i.issue_date DESC, i.id DESC"
-INVOICE_STATUS_FILTERS = ("unpaid", "partially_paid", "paid", "cancelled", "overdue")
+INVOICE_STATUS_FILTERS = ("unpaid", "partially_paid", "paid", "cancelled", "overdue", "open")
 
 
 def invoice_filter(args, business_id):
@@ -73,6 +73,8 @@ def invoice_filter(args, business_id):
         # Gecikmiş = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş (arayüzdeki is_overdue ile aynı kural)
         conditions.append("i.status IN ('unpaid', 'partially_paid') AND i.due_date < ?")
         params.append(today_local().isoformat())
+    elif status == "open":  # özet panelindeki bekleyen tahsilat ile aynı faturalar
+        conditions.append("i.status IN ('unpaid', 'partially_paid')")
     elif status:
         conditions.append("i.status = ?")
         params.append(status)
@@ -90,17 +92,14 @@ def invoice_filter(args, business_id):
         conditions.append("i.issue_date LIKE ?")
         params.append(f"{validate_month(month)}%")
 
-    for name, label, operator in (("due_from", "başlangıcı", ">="), ("due_to", "bitişi", "<=")):
-        due_date = value_of(name)
-        if not due_date:
-            continue
-        try:
-            if date.fromisoformat(due_date).isoformat() != due_date:
-                raise ValueError
-        except ValueError:
-            raise ValueError(f"Vade aralığının {label} YYYY-AA-GG biçiminde olmalıdır.") from None
-        conditions.append(f"i.due_date {operator} ?")
-        params.append(due_date)
+    for name, column, label, operator in (
+            ("due_from", "due_date", "Vade aralığının başlangıcı", ">="), ("due_to", "due_date", "Vade aralığının bitişi", "<="),
+            ("issued_from", "issue_date", "Düzenleme aralığının başlangıcı", ">="),
+            ("issued_to", "issue_date", "Düzenleme aralığının bitişi", "<=")):
+        limit = value_of(name)
+        if limit:
+            conditions.append(f"i.{column} {operator} ?")
+            params.append(validate_date(limit, f"{label} YYYY-AA-GG biçiminde olmalıdır."))
 
     query = value_of("q")
     if query:

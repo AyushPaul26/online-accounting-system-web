@@ -265,6 +265,7 @@ Giriş yapan işletmenin tüm gelir ve gider kayıtlarını tarih sırasıyla (e
   - `?type=income` (`income` veya `expense`). Bilinmeyen değerde `400` döner.
   - `?category_id=4`: Yalnızca bu kategorinin kayıtları. Sayı değilse `400` döner; işletmede böyle bir kategori yoksa sonuç boştur.
   - `?month=2026-11`: İşlem tarihinin ayı. `YYYY-AA` biçiminde geçerli bir ay değilse `400` döner.
+  - `?date_from=2026-11-01` ve `?date_to=2026-11-30`: Tarih aralığı; iki uç da dahildir, tek başına da kullanılabilir. Geçersiz tarihte `400` döner.
 - Birden çok parametre verilirse hepsini sağlayan kayıtlar döner; boş parametre yok sayılır. `GET /api/reports/transactions/export` aynı parametreleri aynı kurallarla uygular.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
@@ -446,9 +447,10 @@ Müşteriyi siler (`204 No Content`).
 ### `GET /api/invoices`
 Faturaları özet tutarlarıyla birlikte, düzenleme tarihine göre en yeniden eskiye listeler. [Sayfalanabilir](#sayfalama).
 - **Sorgu Parametreleri (İsteğe Bağlı):**
-  - `?status=unpaid` (`unpaid`, `partially_paid`, `paid`, `cancelled` veya `overdue`). `overdue` = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş faturalar. Bilinmeyen değerde `400` döner.
+  - `?status=unpaid` (`unpaid`, `partially_paid`, `paid`, `cancelled`, `overdue` veya `open`). `open` = ödenmemiş ve kısmi ödenmiş faturalar (paneldeki bekleyen tahsilat). `overdue` = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş faturalar. Bilinmeyen değerde `400` döner.
   - `?customer_id=1`: Yalnızca bu müşterinin faturaları. Sayı değilse `400` döner; işletmede böyle bir müşteri yoksa sonuç boştur.
   - `?month=2026-11`: Düzenleme tarihinin ayı. `YYYY-AA` biçiminde geçerli bir ay değilse `400` döner.
+  - `?issued_from=2026-11-01` ve `?issued_to=2026-11-30`: Düzenleme tarihi aralığı; kurallar vade aralığıyla aynıdır.
   - `?due_from=2026-11-01` ve `?due_to=2026-11-30`: Vade tarihi aralığı; iki uç da dahildir, tek başına da kullanılabilir. `YYYY-AA-GG` biçiminde geçerli bir tarih değilse `400` döner. Başlangıç bitişten sonraysa sonuç boştur.
   - `?q=FTR-2026` (Fatura no veya müşteri adı araması; kurallar müşteri aramasıyla aynıdır)
 - Birden çok parametre verilirse hepsini sağlayan faturalar döner; boş parametre yok sayılır. `GET /api/reports/invoices/export` aynı parametreleri aynı kurallarla uygular.
@@ -699,6 +701,7 @@ Hatalı girilen iadeyi ve gider kaydını birlikte siler (`200 OK`).
     "charts": {
       "monthly_series": [
         {
+          "year": 2026,
           "month": "01",
           "month_name": "Ocak",
           "income_cents": 5700000,
@@ -732,9 +735,12 @@ Hatalı girilen iadeyi ve gider kaydını birlikte siler (`200 OK`).
 
 | Yöntem | Uç Nokta | Format | Açıklama |
 |---|---|---|---|
-| `GET` | `/api/reports/transactions/export?q=&type=&category_id=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. Filtreler, sıralama ve `400` hataları `GET /api/transactions` ile aynıdır; parametresiz çağrı bütün işlemleri verir. |
-| `GET` | `/api/reports/invoices/export?q=&customer_id=&status=&month=&due_from=&due_to=` | `text/csv` (UTF-8 BOM) | Fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. Parametreler, sıralama ve `400` hataları `GET /api/invoices` ile aynıdır; parametresiz çağrı bütün faturaları verir. |
+| `GET` | `/api/reports/transactions/export?q=&type=&category_id=&month=&date_from=&date_to=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. Filtreler, sıralama ve `400` hataları `GET /api/transactions` ile aynıdır; parametresiz çağrı bütün işlemleri verir. |
+| `GET` | `/api/reports/invoices/export?q=&customer_id=&status=&month=&issued_from=&issued_to=&due_from=&due_to=` | `text/csv` (UTF-8 BOM) | Fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. Parametreler, sıralama ve `400` hataları `GET /api/invoices` ile aynıdır; parametresiz çağrı bütün faturaları verir. |
 | `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. İşletme ve müşteri bilgileri `GET /api/invoices/<id>` yanıtındaki `seller` ve `customer` ile aynıdır; boş alanlar yazılmaz. Kalemlerin KDV oranı ayrı sütundadır; toplamlarda `0` dışındaki her oran için bir KDV satırı bulunur. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
-| `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu güncel işletme adıyla PDF olarak indirir. |
+| `GET` | `/api/reports/summary?date_from=2026-10-01&date_to=2026-11-15` | JSON | Dönemin özeti: `GET /api/dashboard/summary` yanıtındaki `cards`, `charts` ve `lists`; `period` ise `date_from`, `date_to`, `title` ve `transaction_count` içerir. |
+| `GET` | `/api/reports/summary/pdf?date_from=2026-10-01&date_to=2026-11-15` | `application/pdf` | Aynı özeti güncel işletme adıyla PDF olarak indirir. Dönem `?year=2026&month=11` ile de verilebilir. |
+
+Özet dönemi en fazla 24 ay olabilir; `date_from` ve `date_to` birlikte verilir, geçersiz dönemde `400` döner. `monthly_series` dönemin aylarını içerir; dönem tek bir tam aysa karşılaştırma için o yılın 12 ayı döner.
 
 CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, kategori, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.

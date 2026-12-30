@@ -1703,7 +1703,8 @@ dialog {
   font-size: 12px;
   font-weight: 600;
 }
-.period-selectors select {
+.period-selectors select,
+.period-selectors input {
   height: 38px;
   min-width: 118px;
   padding: 0 30px 0 11px;
@@ -1713,6 +1714,9 @@ dialog {
   color: var(--text);
   font: inherit;
   font-size: 12px;
+}
+.period-selectors input {
+  padding: 0 11px;
 }
 .period-selectors label:last-child select {
   min-width: 88px;
@@ -1748,11 +1752,6 @@ dialog {
 .invoice-action {
   color: var(--green);
   border-color: color-mix(in srgb, var(--green) 35%, var(--line));
-}
-.pdf-action:disabled {
-  opacity: 0.6;
-  cursor: wait;
-  transform: none;
 }
 .dashboard-feedback {
   display: flex;
@@ -2038,6 +2037,20 @@ dialog {
 .pending-invoice-name {
   max-width: 160px;
 }
+/* Açıklama kalan genişliği alır ve kısalır; tarih ile tutar hep görünür. */
+.widget-table .recent-description {
+  width: 100%;
+  max-width: 0;
+}
+.widget-table td:first-child.recent-description > * {
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-date {
+  white-space: nowrap;
+}
 .widget-table tbody tr[role="button"] {
   cursor: pointer;
 }
@@ -2125,8 +2138,10 @@ dialog {
   .period-selectors label:first-child {
     flex: 1;
   }
-  .period-selectors select {
+  .period-selectors select,
+  .period-selectors input {
     width: 100%;
+    min-width: 0;
   }
   .quick-actions {
     display: grid;
@@ -2137,10 +2152,22 @@ dialog {
     gap: 10px;
   }
   .dashboard-stats article {
+    display: block;
     padding: 14px;
   }
+  .dashboard-stats .stat-label {
+    justify-content: space-between;
+  }
   .dashboard-stats article > strong {
-    font-size: 19px;
+    margin: 10px 0 6px;
+    overflow-wrap: anywhere;
+    text-align: left;
+    white-space: normal;
+    font-size: 17px;
+  }
+  .dashboard-stats article > small {
+    margin-top: 0;
+    white-space: normal;
   }
   .chart-panel {
     padding: 15px 13px;
@@ -2844,4 +2871,41 @@ form [aria-invalid="true"],
 .import-table td:first-child {
   width: 42px;
   min-width: 0;
+}
+
+/* Özet kartları: bağlantı kartın tamamını kaplar */
+.stats article:has(.stat-link) {
+  position: relative;
+}
+.stat-link {
+  color: inherit;
+  text-decoration: none;
+}
+.stat-link::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  content: "";
+}
+.stats article:has(.stat-link):hover {
+  border-color: var(--green);
+}
+.stat-link:focus-visible {
+  outline: none;
+}
+.stat-link:focus-visible::after {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* Raporlar */
+.report-downloads {
+  margin-bottom: 18px;
+}
+.report-downloads .widget-heading {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+#report-month-rows td {
+  white-space: nowrap;
 }

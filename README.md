@@ -10,6 +10,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 - Her kullanıcı için ayrı işletme (`business_id`) ve izole muhasebe verileri.
 - Şifrelerin PBKDF2-SHA256 ile hash'lenerek saklanması.
 - Gelir ve gider ekleme, düzenleme ve silme; kategorize edilmiş ilişkisel SQLite kaydı.
+- Raporlar sayfası: seçilen tarih aralığının özeti, özet PDF'i, işlem ve fatura CSV'si. Özet kartlarına tıklanınca ilgili filtreli liste açılır.
 - CSV dosyasından önizlemeli işlem ve müşteri aktarma; olası tekrarlar işaretlenir ve seçilmeden aktarılmaz.
 - Tek komutla veritabanı yedeği alma ve geri yükleme (`database/backup.py`).
 - Gelir ve gider kategorilerini ekleme, yeniden adlandırma ve silme; silinen kategorinin kayıtları seçilen kategoriye taşınır.
@@ -196,7 +197,7 @@ online-accounting-system-web/
 │   ├── pdf.py               # Fatura ve özet PDF çizimi
 │   ├── reports.py           # CSV ve PDF indirme uçları
 │   ├── security.py          # Oturum, giriş sınırı ve güvenlik başlıkları
-│   ├── summary.py           # Özet hesapları (panel ve özet PDF'i aynı fonksiyonu kullanır)
+│   ├── summary.py           # Özet hesapları (panel, Raporlar sayfası ve özet PDF'i aynı fonksiyonu kullanır)
 │   └── transactions.py      # Gelir-gider uçları
 ├── tests/                   # Otomatik birim ve entegrasyon testleri
 ├── vendor/
@@ -264,6 +265,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `GET` | `/api/reports/transactions/export` | İşlemleri, listeyle aynı filtreleri uygulayarak Excel uyumlu CSV olarak indirir |
 | `GET` | `/api/reports/invoices/export` | Faturaları, listeyle aynı filtreleri uygulayarak Excel uyumlu CSV olarak indirir |
 | `GET` | `/api/reports/invoices/<id>/pdf` | Faturayı A4 PDF belgesi olarak indirir |
-| `GET` | `/api/reports/summary/pdf` | Dönemsel mali özet raporunu PDF olarak indirir |
+| `GET` | `/api/reports/summary` | Seçilen tarih aralığının mali özetini döner |
+| `GET` | `/api/reports/summary/pdf` | Seçilen tarih aralığının mali özet raporunu PDF olarak indirir |
 
 Bu uygulama eğitim amaçlı bir üniversite ders projesidir; resmî muhasebe veya vergi beyanı yerine geçmez.

@@ -5,7 +5,7 @@ import re
 
 from flask import Blueprint, jsonify, request, session
 
-from hesap.dates import validate_month
+from hesap.dates import validate_date, validate_month
 from hesap.db import db, lock_for_write, search_pattern
 from hesap.pagination import load_list, requested_page
 from hesap.security import login_required
@@ -61,6 +61,12 @@ def transaction_filter(args, business_id):
     if month:
         conditions.append("t.transaction_date LIKE ?")
         params.append(f"{validate_month(month)}%")
+
+    for name, label, operator in (("date_from", "başlangıcı", ">="), ("date_to", "bitişi", "<=")):
+        limit = value_of(name)
+        if limit:
+            conditions.append(f"t.transaction_date {operator} ?")
+            params.append(validate_date(limit, f"Tarih aralığının {label} YYYY-AA-GG biçiminde olmalıdır."))
 
     query = value_of("q")
     if query:

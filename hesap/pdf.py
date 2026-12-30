@@ -4,7 +4,7 @@ import io
 import threading
 
 from hesap.config import FONT_DIR
-from hesap.dates import MONTH_NAMES_TR, today_local
+from hesap.dates import date_text, today_local
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -274,20 +274,24 @@ def fmt_tl(cents):
     return f"{'-' if cents < 0 else ''}{value} TL"
 
 
-def generate_summary_pdf(business_name, year, month, cards, categories_breakdown,
-                         monthly_series=None, recent_transactions=None, pending_invoices=None):
-    """Render the dashboard (cards, 12-month chart, tables, lists) as an A4 PDF."""
+def generate_summary_pdf(business_name, report, month=None):
+    """Render what ``load_report`` returned (cards, chart, tables, lists) as an A4 PDF.
+
+    ``month`` (YYYY-MM) is given for the report of one whole month: the chart then
+    shows that year and the month is printed in bold.
+    """
     if not HAVE_REPORTLAB:
         raise RuntimeError("PDF oluşturucu kütüphane (reportlab) yüklü değil.")
-    monthly_series = monthly_series or []
-    recent_transactions = recent_transactions or []
-    pending_invoices = pending_invoices or []
+    cards, title = report["cards"], report["period"]["title"]
+    monthly_series, categories_breakdown = report["charts"]["monthly_series"], report["charts"]["categories_breakdown"]
+    recent_transactions, pending_invoices = report["lists"]["recent_transactions"], report["lists"]["pending_invoices"]
+    several_years = monthly_series[0]["year"] != monthly_series[-1]["year"]
+    series_title = month[:4] if month else title
 
     buf = io.BytesIO()
     load_pdf_fonts()
     c = canvas.Canvas(buf, pagesize=A4, initialFontName=PDF_FONT)
     width, height = A4
-    month_name = MONTH_NAMES_TR[month - 1] if 1 <= month <= 12 else str(month)
     state = {"page": 1}
     green, dark, soft = colors.HexColor("#24745b"), colors.HexColor("#1b3b2b"), colors.HexColor("#f4f7f5")
     income_color, expense_color = colors.HexColor("#24745b"), colors.HexColor("#c0574b")
@@ -307,7 +311,7 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
         state["page"] += 1
         c.setFont(PDF_FONT, 8)
         c.setFillColor(colors.HexColor("#777777"))
-        c.drawString(50, height - 40, fit_text(f"{business_name} - Mali Durum Özet Raporu - {month_name} {year}", PDF_FONT, 8, width - 100))
+        c.drawString(50, height - 40, fit_text(f"{business_name} - Mali Durum Özet Raporu - {title}", PDF_FONT, 8, width - 100))
         return height - 70
 
     def section_title(y, text):
@@ -332,7 +336,7 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
     c.setFont(PDF_FONT, 9)
     c.drawString(50, height - 75, "Mali Durum Özet Raporu")
     c.setFont(PDF_FONT_BOLD, 14)
-    c.drawRightString(width - 50, height - 60, f"{month_name} {year}")
+    c.drawRightString(width - 50, height - 60, title)
     c.setFont(PDF_FONT, 8)
     c.drawRightString(width - 50, height - 75, f"Oluşturulma: {today_local().strftime('%d.%m.%Y')}")
     c.setLineWidth(1)
@@ -359,8 +363,8 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
 
     # ---- 12-month bar chart ----
     y = ensure_space(y - 14, 190)
-    y = section_title(y, f"AYLIK GELİR / GİDER ({year})")
-    if monthly_series and any(m["income_cents"] or m["expense_cents"] for m in monthly_series):
+    y = section_title(y, f"AYLIK GELİR / GİDER ({series_title})")
+    if any(m["income_cents"] or m["expense_cents"] for m in monthly_series):
         chart_h, base_y = 105, y - 118
         max_val = max(max(m["income_cents"], m["expense_cents"]) for m in monthly_series) or 1
         max_label = fmt_tl(max_val).replace(" TL", "")
@@ -384,6 +388,8 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
                     c.rect(cx + offset, base_y, bar_w, max(h, 0.8), fill=True, stroke=False)
             c.setFillColor(colors.HexColor("#555555"))
             c.drawCentredString(cx, base_y - 11, m["month_name"][:3])
+            if several_years and (i == 0 or m["month"] == "01"):
+                c.drawCentredString(cx, base_y - 20, str(m["year"]))
         c.setFillColor(income_color)
         c.rect(width - 150, y + 2, 8, 8, fill=True, stroke=False)
         c.setFillColor(expense_color)
@@ -392,34 +398,33 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
         c.setFont(PDF_FONT, 8)
         c.drawString(width - 139, y + 3, "Gelir")
         c.drawString(width - 84, y + 3, "Gider")
-        y = base_y - 36
+        y = base_y - (44 if several_years else 36)
     else:
         c.setFont(PDF_FONT, 9)
         c.setFillColor(colors.black)
-        c.drawString(60, y, f"{year} yılı için kayıtlı gelir veya gider bulunmamaktadır.")
+        c.drawString(60, y, f"{series_title} döneminde kayıtlı gelir veya gider bulunmamaktadır.")
         y -= 24
 
     # ---- Monthly table ----
-    if monthly_series:
-        y = ensure_space(y, 18 + 14 * (len(monthly_series) + 1))
-        y = section_title(y, f"AYLIK ÖZET TABLOSU ({year})")
-        y = table_header(y, [(60, "AY", "l"), (260, "GELİR", "r"), (370, "GİDER", "r"), (width - 60, "NET", "r")])
-        c.setFont(PDF_FONT, 8.5)
-        for m in monthly_series:
-            selected = m["month"] == f"{month:02d}"
-            c.setFont(PDF_FONT_BOLD if selected else PDF_FONT, 8.5)
-            c.setFillColor(colors.black)
-            c.drawString(60, y, m["month_name"])
-            c.drawRightString(260, y, fmt_tl(m["income_cents"]))
-            c.drawRightString(370, y, fmt_tl(m["expense_cents"]))
-            c.setFillColor(expense_color if m["net_cents"] < 0 else colors.black)
-            c.drawRightString(width - 60, y, fmt_tl(m["net_cents"]))
-            y -= 14
-        y -= 10
+    y = ensure_space(y, 18 + 14 * (len(monthly_series) + 1))
+    y = section_title(y, f"AYLIK ÖZET TABLOSU ({series_title})")
+    y = table_header(y, [(60, "AY", "l"), (260, "GELİR", "r"), (370, "GİDER", "r"), (width - 60, "NET", "r")])
+    c.setFont(PDF_FONT, 8.5)
+    for m in monthly_series:
+        selected = f"{m['year']}-{m['month']}" == month
+        c.setFont(PDF_FONT_BOLD if selected else PDF_FONT, 8.5)
+        c.setFillColor(colors.black)
+        c.drawString(60, y, m["month_name"] if month else f"{m['month_name']} {m['year']}")
+        c.drawRightString(260, y, fmt_tl(m["income_cents"]))
+        c.drawRightString(370, y, fmt_tl(m["expense_cents"]))
+        c.setFillColor(expense_color if m["net_cents"] < 0 else colors.black)
+        c.drawRightString(width - 60, y, fmt_tl(m["net_cents"]))
+        y -= 14
+    y -= 10
 
     # ---- Expense breakdown ----
-    y = ensure_space(y, 60 + 14 * max(len(categories_breakdown), 1))
-    y = section_title(y, f"GİDERLERİN KATEGORİ DAĞILIMI ({month_name} {year})")
+    y = ensure_space(y, 60 + 14 * min(max(len(categories_breakdown), 1), 10))  # uzun liste sayfaya bölünür
+    y = section_title(y, f"GİDERLERİN KATEGORİ DAĞILIMI ({title})")
     y = table_header(y, [(60, "KATEGORİ", "l"), (380, "TUTAR", "r"), (width - 60, "ORAN", "r")])
     c.setFont(PDF_FONT, 8.5)
     if not categories_breakdown:
@@ -427,6 +432,9 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
         y -= 14
     else:
         for cat in categories_breakdown:
+            y = ensure_space(y, 14)
+            c.setFont(PDF_FONT, 8.5)
+            c.setFillColor(colors.black)
             c.drawString(60, y, fit_text(cat["category"], PDF_FONT, 8.5, 230))
             c.drawRightString(380, y, fmt_tl(cat["cents"]))
             c.drawRightString(width - 60, y, f"%{cat['percentage']:.1f}")
@@ -435,17 +443,16 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
 
     # ---- Recent transactions ----
     y = ensure_space(y, 60 + 14 * max(len(recent_transactions), 1))
-    y = section_title(y, f"SON İŞLEMLER ({month_name} {year})")
+    y = section_title(y, f"SON İŞLEMLER ({title})")
     y = table_header(y, [(60, "TARİH", "l"), (125, "AÇIKLAMA", "l"), (355, "KATEGORİ", "l"), (width - 60, "TUTAR", "r")])
     c.setFont(PDF_FONT, 8.5)
     if not recent_transactions:
-        c.drawString(60, y, "Bu ay için işlem kaydı bulunmamaktadır.")
+        c.drawString(60, y, "Bu dönemde işlem kaydı bulunmamaktadır.")
         y -= 14
     else:
         for tx in recent_transactions:
-            y_m_d = tx["date"].split("-")
             c.setFillColor(colors.black)
-            c.drawString(60, y, f"{y_m_d[2]}.{y_m_d[1]}.{y_m_d[0]}")
+            c.drawString(60, y, date_text(tx["date"]))
             c.drawString(125, y, fit_text(tx["description"], PDF_FONT, 8.5, 222))
             c.drawString(355, y, fit_text(tx["category"], PDF_FONT, 8.5, 85))
             sign = "+" if tx["type"] == "income" else "-"
@@ -465,11 +472,10 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
         y -= 14
     else:
         for inv in pending_invoices:
-            y_m_d = inv["due_date"].split("-")
             c.setFillColor(colors.black)
             c.drawString(60, y, fit_text(inv["customer_name"], PDF_FONT, 8.5, 160))
             c.drawString(230, y, fit_text(inv["invoice_number"], PDF_FONT, 8.5, 95))
-            due_text = f"{y_m_d[2]}.{y_m_d[1]}.{y_m_d[0]}" + (" (GECİKMİŞ)" if inv["is_overdue"] else "")
+            due_text = date_text(inv["due_date"]) + (" (GECİKMİŞ)" if inv["is_overdue"] else "")
             c.setFillColor(expense_color if inv["is_overdue"] else colors.black)
             c.drawString(330, y, due_text)
             c.setFillColor(colors.black)

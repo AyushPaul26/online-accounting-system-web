@@ -16,6 +16,7 @@ class MobileTests(BrowserTestCase):
         self.add_transaction("K" * 150, cents=99_999_999_999, category="Personel", kind="expense")
         rows = {"dashboard": "#dashboard-pending-rows tr", "transactions": "#rows tr",
                 "invoices": "#invoice-rows tr", "customers": "#customer-rows tr",
+                "reports": "#report-category-rows tr",
                 "settings": "#company-form"}
         for width in (self.viewport["width"], 320):
             self.page.set_viewport_size({**self.viewport, "width": width})
@@ -29,6 +30,9 @@ class MobileTests(BrowserTestCase):
                     expect(self.page.locator(rows[route]).first).to_be_visible()
                     content = self.page.evaluate("document.documentElement.scrollWidth")
                     self.assertLessEqual(content, width, f"{title} yana taşıyor")
+                    cut_off = self.page.evaluate("""[...document.querySelectorAll(".dashboard-stats strong")]
+                        .filter(amount => amount.scrollWidth > amount.clientWidth).map(amount => amount.textContent)""")
+                    self.assertEqual(cut_off, [], "Kart tutarı kesik görünüyor")
 
 
 if __name__ == "__main__":

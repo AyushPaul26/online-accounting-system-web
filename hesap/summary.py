@@ -1,8 +1,10 @@
-"""Monthly figures and the dashboard endpoint."""
+"""Figures of a period and the dashboard endpoint."""
+
+from calendar import monthrange
 
 from flask import Blueprint, jsonify, request, session
 
-from hesap.dates import MONTH_NAMES_TR, today_local
+from hesap.dates import MONTH_NAMES_TR, date_text, today_local
 from hesap.db import db
 from hesap.invoices import INVOICE_BALANCE_SQL, INVOICE_SELECT
 from hesap.security import login_required
@@ -12,27 +14,51 @@ from hesap.transactions import as_record
 bp = Blueprint("summary", __name__)
 
 
-def load_summary(connection, business_id, year, month, today):
-    """Figures of one month and its year, shared by the dashboard and the summary PDF."""
-    month_str = f"{year}-{month:02d}"
-    today_iso = today.isoformat()
+def month_range(year, month):
+    """First and last day of a month as YYYY-MM-DD."""
+    return f"{year}-{month:02d}-01", f"{year}-{month:02d}-{monthrange(year, month)[1]:02d}"
 
-    # 1. Seçilen Ay İçin Toplam Gelir ve Gider
-    rows_month = connection.execute("""
-        SELECT type, COALESCE(SUM(amount_cents), 0) AS total
+
+def load_monthly_series(connection, business_id, date_from, date_to):
+    """Income and expense of every month from ``date_from`` to ``date_to``, also of the empty ones."""
+    series = {}
+    year, month = map(int, date_from[:7].split("-"))
+    while f"{year}-{month:02d}" <= date_to[:7]:
+        series[f"{year}-{month:02d}"] = {
+            "year": year, "month": f"{month:02d}", "month_name": MONTH_NAMES_TR[month - 1],
+            "income_cents": 0, "expense_cents": 0, "net_cents": 0,
+        }
+        year, month = (year, month + 1) if month < 12 else (year + 1, 1)
+    for row in connection.execute("""
+        SELECT substr(transaction_date, 1, 7) AS month, type, SUM(amount_cents) AS total
         FROM transactions
-        WHERE business_id = ? AND transaction_date LIKE ?
-        GROUP BY type
-    """, (business_id, f"{month_str}-%")).fetchall()
+        WHERE business_id = ? AND transaction_date BETWEEN ? AND ?
+        GROUP BY 1, 2
+    """, (business_id, date_from, date_to)):
+        entry = series[row["month"]]
+        entry[f"{row['type']}_cents"] = row["total"]
+        entry["net_cents"] = entry["income_cents"] - entry["expense_cents"]
+    return list(series.values())
 
-    month_income = 0
-    month_expense = 0
-    for r in rows_month:
-        if r["type"] == "income":
-            month_income = r["total"]
-        elif r["type"] == "expense":
-            month_expense = r["total"]
-    month_net = month_income - month_expense
+
+def load_report(connection, business_id, date_from, date_to, today):
+    """Figures of a period, shared by the dashboard, the Reports page and the summary PDF.
+
+    The monthly series covers the period; for one whole month it covers that year,
+    so the month can be compared with the others.
+    """
+    today_iso = today.isoformat()
+    year, month = int(date_from[:4]), int(date_from[5:7])
+    whole_month = (date_from, date_to) == month_range(year, month)
+
+    # 1. Dönemin toplam geliri ve gideri
+    totals = {row["type"]: row for row in connection.execute("""
+        SELECT type, SUM(amount_cents) AS cents, COUNT(*) AS count
+        FROM transactions
+        WHERE business_id = ? AND transaction_date BETWEEN ? AND ?
+        GROUP BY type
+    """, (business_id, date_from, date_to))}
+    income_cents, expense_cents = (totals[kind]["cents"] if kind in totals else 0 for kind in ("income", "expense"))
 
     # 2. Bekleyen Tahsilatlar (Bugün itibarıyla tüm ödeme bekleyen faturaların toplam bakiyesi)
     pending_rows = connection.execute(f"""
@@ -49,69 +75,37 @@ def load_summary(connection, business_id, year, month, today):
         if p["due_date"] < today_iso:
             overdue_receivables_cents += remaining
 
-    # 3. Yıllık 12 Ay Zaman Serisi (Chart.js için aylık gelir/gider/kar-zarar karşılaştırması)
-    monthly_series = []
-    for m_idx in range(1, 13):
-        monthly_series.append({
-            "month": f"{m_idx:02d}",
-            "month_name": MONTH_NAMES_TR[m_idx - 1],
-            "income_cents": 0,
-            "expense_cents": 0,
-            "net_cents": 0,
-        })
-
-    year_rows = connection.execute("""
-        SELECT
-            CAST(strftime('%m', transaction_date) AS INTEGER) AS m,
-            type,
-            SUM(amount_cents) AS total
-        FROM transactions
-        WHERE business_id = ? AND transaction_date LIKE ?
-        GROUP BY m, type
-    """, (business_id, f"{year}-%")).fetchall()
-
-    for yr in year_rows:
-        m_num = yr["m"]
-        if 1 <= m_num <= 12:
-            if yr["type"] == "income":
-                monthly_series[m_num - 1]["income_cents"] = yr["total"]
-            elif yr["type"] == "expense":
-                monthly_series[m_num - 1]["expense_cents"] = yr["total"]
-            monthly_series[m_num - 1]["net_cents"] = (
-                monthly_series[m_num - 1]["income_cents"] - monthly_series[m_num - 1]["expense_cents"]
-            )
-
-    # 4. Seçilen Ayın Gider Dağılımı (Kategori Bazında Halka / Pasta Grafiği İçin)
+    # 3. Dönemin Gider Dağılımı (Kategori Bazında Halka / Pasta Grafiği İçin)
     cat_rows = connection.execute("""
         SELECT c.name AS category, SUM(t.amount_cents) AS total_cents
         FROM transactions t
         JOIN categories c ON c.id = t.category_id
-        WHERE t.business_id = ? AND t.type = 'expense' AND t.transaction_date LIKE ?
+        WHERE t.business_id = ? AND t.type = 'expense' AND t.transaction_date BETWEEN ? AND ?
         GROUP BY c.id
         ORDER BY total_cents DESC
-    """, (business_id, f"{month_str}-%")).fetchall()
+    """, (business_id, date_from, date_to)).fetchall()
 
     categories_breakdown = []
     for cr in cat_rows:
-        pct = round((cr["total_cents"] / month_expense * 100), 1) if month_expense > 0 else 0.0
+        pct = round((cr["total_cents"] / expense_cents * 100), 1) if expense_cents > 0 else 0.0
         categories_breakdown.append({
             "category": cr["category"],
             "cents": cr["total_cents"],
             "percentage": pct,
         })
 
-    # 5. Seçilen ayın en son 5 finansal hareketi
+    # 4. Dönemin en son 5 finansal hareketi
     recent_tx_rows = connection.execute("""
         SELECT t.id, t.type, t.amount_cents, t.transaction_date,
                t.description, c.name AS category
         FROM transactions t
         JOIN categories c ON c.id = t.category_id
-        WHERE t.business_id = ? AND t.transaction_date LIKE ?
+        WHERE t.business_id = ? AND t.transaction_date BETWEEN ? AND ?
         ORDER BY t.transaction_date DESC, t.id DESC
         LIMIT 5
-    """, (business_id, f"{month_str}-%")).fetchall()
+    """, (business_id, date_from, date_to)).fetchall()
 
-    # 6. Tahsilat Bekleyen İlk 5 Fatura (Vadesi geçenler ve vadesi en yakın olanlar)
+    # 5. Tahsilat Bekleyen İlk 5 Fatura (Vadesi geçenler ve vadesi en yakın olanlar)
     pending_inv_rows = connection.execute(f"""
         {INVOICE_SELECT}
         WHERE i.business_id = ? AND i.status IN ('unpaid', 'partially_paid')
@@ -132,22 +126,23 @@ def load_summary(connection, business_id, year, month, today):
             "is_overdue": pir["due_date"] < today_iso,
         })
 
+    series_range = (f"{year}-01-01", f"{year}-12-31") if whole_month else (date_from, date_to)
     return {
         "period": {
-            "year": year,
-            "month": month,
-            "month_name": MONTH_NAMES_TR[month - 1],
-            "period_string": month_str,
+            "date_from": date_from,
+            "date_to": date_to,
+            "title": f"{MONTH_NAMES_TR[month - 1]} {year}" if whole_month else f"{date_text(date_from)} – {date_text(date_to)}",
+            "transaction_count": sum(row["count"] for row in totals.values()),
         },
         "cards": {
-            "income_cents": month_income,
-            "expense_cents": month_expense,
-            "net_cents": month_net,
+            "income_cents": income_cents,
+            "expense_cents": expense_cents,
+            "net_cents": income_cents - expense_cents,
             "pending_receivables_cents": pending_receivables_cents,
             "overdue_receivables_cents": overdue_receivables_cents,
         },
         "charts": {
-            "monthly_series": monthly_series,
+            "monthly_series": load_monthly_series(connection, business_id, *series_range),
             "categories_breakdown": categories_breakdown,
         },
         "lists": {
@@ -170,5 +165,11 @@ def dashboard_summary():
         return jsonify(error="Geçersiz ay parametresi."), 400
 
     with db() as connection:
-        summary = load_summary(connection, session["business_id"], year, month, today)
-    return jsonify(summary)
+        report = load_report(connection, session["business_id"], *month_range(year, month), today)
+    report["period"] = {
+        "year": year,
+        "month": month,
+        "month_name": MONTH_NAMES_TR[month - 1],
+        "period_string": f"{year}-{month:02d}",
+    }
+    return jsonify(report)
