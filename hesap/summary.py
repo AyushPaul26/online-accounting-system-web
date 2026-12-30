@@ -4,7 +4,7 @@ from flask import Blueprint, jsonify, request, session
 
 from hesap.dates import MONTH_NAMES_TR, today_local
 from hesap.db import db
-from hesap.invoices import INVOICE_AMOUNTS_SQL
+from hesap.invoices import INVOICE_BALANCE_SQL, INVOICE_SELECT
 from hesap.security import login_required
 from hesap.transactions import as_record
 
@@ -36,10 +36,7 @@ def load_summary(connection, business_id, year, month, today):
 
     # 2. Bekleyen Tahsilatlar (Bugün itibarıyla tüm ödeme bekleyen faturaların toplam bakiyesi)
     pending_rows = connection.execute(f"""
-        SELECT 
-            i.id, i.due_date,
-            {INVOICE_AMOUNTS_SQL},
-            COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
+        SELECT i.due_date, {INVOICE_BALANCE_SQL}
         FROM invoices i
         WHERE i.business_id = ? AND i.status IN ('unpaid', 'partially_paid')
     """, (business_id,)).fetchall()
@@ -64,7 +61,7 @@ def load_summary(connection, business_id, year, month, today):
         })
 
     year_rows = connection.execute("""
-        SELECT 
+        SELECT
             CAST(strftime('%m', transaction_date) AS INTEGER) AS m,
             type,
             SUM(amount_cents) AS total
@@ -116,12 +113,7 @@ def load_summary(connection, business_id, year, month, today):
 
     # 6. Tahsilat Bekleyen İlk 5 Fatura (Vadesi geçenler ve vadesi en yakın olanlar)
     pending_inv_rows = connection.execute(f"""
-        SELECT 
-            i.id, i.invoice_number, c.name AS customer_name, i.due_date, i.status,
-            {INVOICE_AMOUNTS_SQL},
-            COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
-        FROM invoices i
-        JOIN customers c ON c.id = i.customer_id
+        {INVOICE_SELECT}
         WHERE i.business_id = ? AND i.status IN ('unpaid', 'partially_paid')
         ORDER BY i.due_date ASC, i.id ASC
         LIMIT 5

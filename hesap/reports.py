@@ -10,7 +10,7 @@ from flask import Blueprint, Response, jsonify, request, session
 
 from hesap.dates import today_local
 from hesap.db import db
-from hesap.invoices import INVOICE_AMOUNTS_SQL, as_invoice_summary
+from hesap.invoices import INVOICE_SELECT, as_invoice_summary, load_invoice
 from hesap.pdf import HAVE_REPORTLAB, generate_invoice_pdf, generate_summary_pdf
 from hesap.security import login_required
 from hesap.summary import load_summary
@@ -87,16 +87,7 @@ def export_transactions_csv():
 @login_required
 def export_invoices_csv():
     business_id = session["business_id"]
-    sql = f"""
-        SELECT 
-            i.invoice_number, c.name AS customer_name, i.issue_date, i.due_date, i.status,
-            {INVOICE_AMOUNTS_SQL},
-            COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
-        FROM invoices i
-        JOIN customers c ON c.id = i.customer_id
-        WHERE i.business_id = ?
-        ORDER BY i.issue_date DESC, i.id DESC
-    """
+    sql = f"{INVOICE_SELECT} WHERE i.business_id = ? ORDER BY i.issue_date DESC, i.id DESC"
     with db() as connection:
         rows = connection.execute(sql, (business_id,)).fetchall()
 
@@ -150,30 +141,11 @@ def export_invoice_pdf(invoice_id):
         biz = connection.execute("SELECT name FROM businesses WHERE id = ?", (business_id,)).fetchone()
         biz_name = biz["name"] if biz else "İşletmem"
 
-        row = connection.execute(f"""
-            SELECT 
-                i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-                i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at,
-                {INVOICE_AMOUNTS_SQL},
-                COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
-            FROM invoices i
-            JOIN customers c ON c.id = i.customer_id
-            WHERE i.id = ? AND i.business_id = ?
-        """, (invoice_id, business_id)).fetchone()
+        invoice = load_invoice(connection, invoice_id, business_id)
 
-        if row is None:
-            return jsonify(error="Fatura bulunamadı."), 404
-
-        items = connection.execute("""
-            SELECT id, description, quantity, unit_amount_cents
-            FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC
-        """, (invoice_id,)).fetchall()
-
-        payments = connection.execute("""
-            SELECT id, amount_cents, payment_date, transaction_id, created_at
-            FROM invoice_payments WHERE invoice_id = ? ORDER BY payment_date ASC, id ASC
-        """, (invoice_id,)).fetchall()
-
+    if invoice is None:
+        return jsonify(error="Fatura bulunamadı."), 404
+    row, items, payments = invoice
     inv_dict = as_invoice_summary(row)
     pdf_bytes = generate_invoice_pdf(biz_name, inv_dict, items, payments)
     filename = f"fatura_{inv_dict['invoice_number']}.pdf"

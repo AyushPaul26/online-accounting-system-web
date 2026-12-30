@@ -21,6 +21,35 @@ INVOICE_AMOUNTS_SQL = (
     f"i.vat_rate AS vat_rate, {_SUBTOTAL_SQL} AS subtotal_cents, "
     f"{_SUBTOTAL_SQL} + ({_SUBTOTAL_SQL} * i.vat_rate + 50) / 100 AS total_cents"
 )
+INVOICE_BALANCE_SQL = (
+    f"{INVOICE_AMOUNTS_SQL}, "
+    "COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents"
+)
+# as_invoice_summary bu sorgunun satırlarını bekler; WHERE ve sıralama kullanan yerde eklenir.
+INVOICE_SELECT = f"""
+    SELECT i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
+           i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at, {INVOICE_BALANCE_SQL}
+    FROM invoices i
+    JOIN customers c ON c.id = i.customer_id
+"""
+
+
+def load_invoice(connection, invoice_id, business_id):
+    """Return (invoice, items, payments), or None when the business has no such invoice."""
+    row = connection.execute(
+        f"{INVOICE_SELECT} WHERE i.id = ? AND i.business_id = ?", (invoice_id, business_id)
+    ).fetchone()
+    if row is None:
+        return None
+    items = connection.execute("""
+        SELECT id, description, quantity, unit_amount_cents
+        FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC
+    """, (invoice_id,)).fetchall()
+    payments = connection.execute("""
+        SELECT id, amount_cents, payment_date, transaction_id, created_at
+        FROM invoice_payments WHERE invoice_id = ? ORDER BY payment_date ASC, id ASC
+    """, (invoice_id,)).fetchall()
+    return row, items, payments
 
 
 def as_invoice_summary(row):
@@ -150,16 +179,7 @@ def list_invoices():
     query = request.args.get("q", "").strip()
     business_id = session["business_id"]
 
-    sql = f"""
-        SELECT 
-            i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-            i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at,
-            {INVOICE_AMOUNTS_SQL},
-            COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
-        FROM invoices i
-        JOIN customers c ON c.id = i.customer_id
-        WHERE i.business_id = ?
-    """
+    sql = f"{INVOICE_SELECT} WHERE i.business_id = ?"
     params = [business_id]
     if status and status not in ("unpaid", "partially_paid", "paid", "cancelled", "overdue"):
         return jsonify(error="Geçersiz durum filtresi."), 400
@@ -190,33 +210,11 @@ def list_invoices():
 @bp.get("/api/invoices/<int:invoice_id>")
 @login_required
 def get_invoice(invoice_id):
-    business_id = session["business_id"]
     with db() as connection:
-        row = connection.execute(f"""
-            SELECT 
-                i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-                i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at,
-                {INVOICE_AMOUNTS_SQL},
-                COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
-            FROM invoices i
-            JOIN customers c ON c.id = i.customer_id
-            WHERE i.id = ? AND i.business_id = ?
-        """, (invoice_id, business_id)).fetchone()
-
-        if row is None:
-            return jsonify(error="Fatura bulunamadı."), 404
-
-        items = connection.execute("""
-            SELECT id, description, quantity, unit_amount_cents
-            FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC
-        """, (invoice_id,)).fetchall()
-
-        payments = connection.execute("""
-            SELECT id, amount_cents, payment_date, transaction_id, created_at
-            FROM invoice_payments WHERE invoice_id = ? ORDER BY payment_date ASC, id ASC
-        """, (invoice_id,)).fetchall()
-
-    return jsonify(as_invoice_detail(row, items, payments))
+        invoice = load_invoice(connection, invoice_id, session["business_id"])
+    if invoice is None:
+        return jsonify(error="Fatura bulunamadı."), 404
+    return jsonify(as_invoice_detail(*invoice))
 
 
 @bp.post("/api/invoices")
@@ -253,23 +251,9 @@ def create_invoice():
                 VALUES (?, ?, ?, ?)
             """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"]) for it in items])
 
-            row = connection.execute(f"""
-                SELECT 
-                    i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-                    i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at,
-                    {INVOICE_AMOUNTS_SQL},
-                    0 AS paid_cents
-                FROM invoices i
-                JOIN customers c ON c.id = i.customer_id
-                WHERE i.id = ?
-            """, (invoice_id,)).fetchone()
+            invoice = load_invoice(connection, invoice_id, business_id)
 
-            saved_items = connection.execute("""
-                SELECT id, description, quantity, unit_amount_cents
-                FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC
-            """, (invoice_id,)).fetchall()
-
-        return jsonify(as_invoice_detail(row, saved_items, [])), 201
+        return jsonify(as_invoice_detail(*invoice)), 201
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
@@ -325,23 +309,9 @@ def update_invoice(invoice_id):
                 VALUES (?, ?, ?, ?)
             """, [(invoice_id, it["description"], it["quantity"], it["unit_amount_cents"]) for it in items])
 
-            row = connection.execute(f"""
-                SELECT 
-                    i.id, i.customer_id, c.name AS customer_name, c.email AS customer_email,
-                    i.invoice_number, i.issue_date, i.due_date, i.status, i.created_at,
-                    {INVOICE_AMOUNTS_SQL},
-                    0 AS paid_cents
-                FROM invoices i
-                JOIN customers c ON c.id = i.customer_id
-                WHERE i.id = ?
-            """, (invoice_id,)).fetchone()
+            invoice = load_invoice(connection, invoice_id, business_id)
 
-            saved_items = connection.execute("""
-                SELECT id, description, quantity, unit_amount_cents
-                FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC
-            """, (invoice_id,)).fetchall()
-
-        return jsonify(as_invoice_detail(row, saved_items, []))
+        return jsonify(as_invoice_detail(*invoice))
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
@@ -415,14 +385,9 @@ def create_invoice_payment(invoice_id):
     business_id = session["business_id"]
     with db() as connection:
         lock_for_write(connection)
-        inv = connection.execute(f"""
-            SELECT i.id, i.customer_id, i.invoice_number, i.issue_date, i.status, c.name AS customer_name,
-                   {INVOICE_AMOUNTS_SQL},
-                   COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
-            FROM invoices i
-            JOIN customers c ON c.id = i.customer_id
-            WHERE i.id = ? AND i.business_id = ?
-        """, (invoice_id, business_id)).fetchone()
+        inv = connection.execute(
+            f"{INVOICE_SELECT} WHERE i.id = ? AND i.business_id = ?", (invoice_id, business_id)
+        ).fetchone()
 
         if inv is None:
             return jsonify(error="Fatura bulunamadı."), 404
@@ -498,8 +463,7 @@ def delete_invoice_payment(invoice_id, payment_id):
             )
 
         inv = connection.execute(f"""
-            SELECT i.status, {INVOICE_AMOUNTS_SQL},
-                   COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
+            SELECT i.status, {INVOICE_BALANCE_SQL}
             FROM invoices i WHERE i.id = ? AND i.business_id = ?
         """, (invoice_id, business_id)).fetchone()
         if inv["status"] == "cancelled":
