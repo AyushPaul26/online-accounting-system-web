@@ -22,6 +22,9 @@ database/.secret_key
 venv/
 .venv/
 
+# Course report drafts (kept only on the local computer)
+docx_work/
+
 # Local tools and operating system files
 .idea/
 .vscode/
