@@ -10,7 +10,7 @@ from flask import Blueprint, Response, jsonify, request, session
 
 from hesap.dates import today_local
 from hesap.db import db
-from hesap.invoices import INVOICE_SELECT, as_invoice_summary, load_invoice
+from hesap.invoices import INVOICE_ORDER, INVOICE_SELECT, as_invoice_summary, invoice_filter, load_invoice
 from hesap.pdf import HAVE_REPORTLAB, generate_invoice_pdf, generate_summary_pdf
 from hesap.security import login_required
 from hesap.summary import load_summary
@@ -86,10 +86,12 @@ def export_transactions_csv():
 @bp.get("/api/reports/invoices/export")
 @login_required
 def export_invoices_csv():
-    business_id = session["business_id"]
-    sql = f"{INVOICE_SELECT} WHERE i.business_id = ? ORDER BY i.issue_date DESC, i.id DESC"
+    try:
+        where, params = invoice_filter(request.args, session["business_id"])
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     with db() as connection:
-        rows = connection.execute(sql, (business_id,)).fetchall()
+        rows = connection.execute(f"{INVOICE_SELECT} {where} {INVOICE_ORDER}", params).fetchall()
 
     output = io.StringIO()
     writer = csv.writer(output, delimiter=";")

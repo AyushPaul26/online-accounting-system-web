@@ -201,7 +201,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `POST` | `/api/customers` | Yeni müşteri ekler |
 | `PUT` | `/api/customers/<id>` | Müşteri bilgilerini günceller |
 | `DELETE` | `/api/customers/<id>` | Müşteri kaydını siler |
-| `GET` | `/api/invoices` | Faturaları durum (`overdue` dahil), müşteri ve aya göre listeler |
+| `GET` | `/api/invoices` | Faturaları listeler; arama (`?q=`), müşteri, durum (`overdue` dahil), ay ve vade aralığına (`due_from`, `due_to`) göre filtreler |
 | `GET` | `/api/invoices/<id>` | Fatura detayını, kalemlerini ve tahsilatlarını döner |
 | `POST` | `/api/invoices` | Fatura ve satır kalemlerini oluşturur (`vat_rate`: 0, 1, 10 veya 20) |
 | `PUT` | `/api/invoices/<id>` | Fatura ve kalemlerini günceller |
@@ -211,7 +211,7 @@ Detaylı istek/yanıt şemaları ve ER diyagramı için **[`docs/api.md`](docs/a
 | `DELETE` | `/api/invoices/<id>/payments/<payment_id>` | Tahsilatı, oluşturduğu gelir kaydını ve fatura durumunu geri alır |
 | `GET` | `/api/dashboard/summary` | Chart.js grafikleri ve özet kartları için analitik veri döner |
 | `GET` | `/api/reports/transactions/export` | İşlemleri Excel uyumlu CSV olarak indirir |
-| `GET` | `/api/reports/invoices/export` | Faturaları Excel uyumlu CSV olarak indirir |
+| `GET` | `/api/reports/invoices/export` | Faturaları, listeyle aynı filtreleri uygulayarak Excel uyumlu CSV olarak indirir |
 | `GET` | `/api/reports/invoices/<id>/pdf` | Faturayı A4 PDF belgesi olarak indirir |
 | `GET` | `/api/reports/summary/pdf` | Dönemsel mali özet raporunu PDF olarak indirir |
 

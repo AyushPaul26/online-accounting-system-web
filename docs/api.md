@@ -280,9 +280,11 @@ Müşteriyi siler (`204 No Content`).
 Faturaları özet tutarlarıyla birlikte listeler.
 - **Sorgu Parametreleri (İsteğe Bağlı):**
   - `?status=unpaid` (`unpaid`, `partially_paid`, `paid`, `cancelled` veya `overdue`). `overdue` = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş faturalar. Bilinmeyen değerde `400` döner.
-  - `?customer_id=1`
-  - `?month=2026-11`
+  - `?customer_id=1`: Yalnızca bu müşterinin faturaları. Sayı değilse `400` döner; işletmede böyle bir müşteri yoksa sonuç boştur.
+  - `?month=2026-11`: Düzenleme tarihinin ayı.
+  - `?due_from=2026-11-01` ve `?due_to=2026-11-30`: Vade tarihi aralığı; iki uç da dahildir, tek başına da kullanılabilir. `YYYY-AA-GG` biçiminde geçerli bir tarih değilse `400` döner. Başlangıç bitişten sonraysa sonuç boştur.
   - `?q=FTR-2026` (Fatura no veya müşteri adı araması; kurallar müşteri aramasıyla aynıdır)
+- Birden çok parametre verilirse hepsini sağlayan faturalar döner; boş parametre yok sayılır. `GET /api/reports/invoices/export` aynı parametreleri aynı kurallarla uygular.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   [
@@ -484,7 +486,7 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 | Yöntem | Uç Nokta | Format | Açıklama |
 |---|---|---|---|
 | `GET` | `/api/reports/transactions/export?type=&month=` | `text/csv` (UTF-8 BOM) | Gelir-gider listesini Microsoft Excel uyumlu `.csv` olarak indirir. |
-| `GET` | `/api/reports/invoices/export` | `text/csv` (UTF-8 BOM) | Tüm fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. |
+| `GET` | `/api/reports/invoices/export?q=&customer_id=&status=&month=&due_from=&due_to=` | `text/csv` (UTF-8 BOM) | Fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. Parametreler, sıralama ve `400` hataları `GET /api/invoices` ile aynıdır; parametresiz çağrı bütün faturaları verir. |
 | `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. `Content-Disposition` hem ASCII adı (`filename`) hem asıl adı (`filename*`, UTF-8) içerir. |
 | `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu PDF olarak indirir. |
 
