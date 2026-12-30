@@ -1,5 +1,7 @@
 """Automated security tests for Rate Limiting, Session Cookie Flags, and HTTP Security Headers."""
 
+import csv
+import io
 import os
 from pathlib import Path
 import sqlite3
@@ -197,6 +199,66 @@ class SessionBindingTests(unittest.TestCase):
         self.assertEqual(client.get("/api/auth/me").get_json()["business_name"], "İşletme 1")
         # Geçirilmiş veritabanında açılan yeni hesap da çalışmalı
         self.assertEqual(self.register("yeni").get("/api/customers").status_code, 200)
+
+
+class CsvFormulaInjectionTests(unittest.TestCase):
+    """CSV dosyalarındaki kullanıcı metinleri Excel'de formül olarak çalışmamalı (#38)."""
+
+    DANGEROUS = ("=1+1", "+1+1", "-1+1", "@SUM(1)", '=HYPERLINK("http://kotu.example";"tıkla")', "＝1+1")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        server.DB_PATH = Path(self.tmp.name) / "hesap.db"
+        conn = sqlite3.connect(server.DB_PATH)
+        conn.executescript((ROOT_DIR / "database" / "schema.sql").read_text(encoding="utf-8"))
+        conn.close()
+        server.app.config["TESTING"] = True
+        server.clear_rate_limits()
+        self.client = server.app.test_client()
+        self.client.post("/api/auth/register", json={"username": "csv_user", "password": "guclu_sifre_1"})
+
+    def tearDown(self):
+        server.clear_rate_limits()
+        self.tmp.cleanup()
+
+    def rows(self, url):
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        return list(csv.reader(io.StringIO(res.data.decode("utf-8-sig")), delimiter=";"))[1:]
+
+    def test_transaction_descriptions_are_neutralized(self):
+        for text in (*self.DANGEROUS, "Normal açıklama"):
+            res = self.client.post("/api/transactions", json={
+                "type": "income", "cents": 123456, "date": "2026-01-05",
+                "category": "Hizmet geliri", "description": text})
+            self.assertEqual(res.status_code, 201)
+        rows = self.rows("/api/reports/transactions/export")
+        self.assertEqual({row[3] for row in rows}, {"'" + text for text in self.DANGEROUS} | {"Normal açıklama"})
+        self.assertEqual({row[4] for row in rows}, {"1234,56"}, "tutar sayı olarak kalmalı")
+        # Kayıtlı veri değişmez; yalnızca dışa aktarma etkisizleştirilir
+        self.assertIn("=1+1", {tx["description"] for tx in self.client.get("/api/transactions").get_json()})
+
+    def test_customer_names_and_invoice_numbers_are_neutralized(self):
+        for text in (*self.DANGEROUS, "Normal Müşteri"):
+            customer = self.client.post("/api/customers", json={"name": text}).get_json()
+            res = self.client.post("/api/invoices", json={
+                "customer_id": customer["id"], "invoice_number": text,
+                "issue_date": "2026-01-05", "due_date": "2026-02-05",
+                "items": [{"description": "Hizmet", "quantity": 1, "unit_amount_cents": 5000}]})
+            self.assertEqual(res.status_code, 201)
+        rows = self.rows("/api/reports/invoices/export")
+        expected = {"'" + text for text in self.DANGEROUS} | {"Normal Müşteri"}
+        self.assertEqual({row[0] for row in rows}, expected)
+        self.assertEqual({row[1] for row in rows}, expected)
+        self.assertEqual({tuple(row[5:]) for row in rows}, {("50,00", "0,00", "50,00")})
+
+    def test_control_characters_and_leading_spaces_are_neutralized(self):
+        for text in ("\t=1+1", "\r=1+1", "\n=1+1", "  =1+1", "\tmetin"):
+            with self.subTest(repr(text)):
+                self.assertEqual(server.csv_text(text), "'" + text)
+        for text in ("", "Kira - Ocak", "1+1", "a=b"):
+            with self.subTest(repr(text)):
+                self.assertEqual(server.csv_text(text), text)
 
 
 if __name__ == "__main__":

@@ -445,3 +445,5 @@ Hatalı girilen bir tahsilatı geri alır: tahsilat kaydını, onun oluşturduğ
 | `GET` | `/api/reports/invoices/export` | `text/csv` (UTF-8 BOM) | Tüm fatura ve bakiye listesini Excel uyumlu `.csv` olarak indirir. |
 | `GET` | `/api/reports/invoices/<id>/pdf` | `application/pdf` | İlgili faturanın A4 boyutunda resmî görünümde PDF belgesini indirir. |
 | `GET` | `/api/reports/summary/pdf?year=2026&month=11` | `application/pdf` | Seçilen dönemin mali özet ve kategori gider dağılım raporunu PDF olarak indirir. |
+
+CSV dosyalarında `=`, `+`, `-`, `@` veya denetim karakteriyle başlayan kullanıcı metinlerinin (açıklama, müşteri adı, fatura no) başına `'` eklenir; böylece Excel bunları formül olarak çalıştırmaz. Tutar sütunları sayı olarak kalır.

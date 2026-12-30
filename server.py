@@ -1612,6 +1612,13 @@ def generate_summary_pdf(business_name, year, month, cards, categories_breakdown
     return buf.getvalue()
 
 
+def csv_text(value):
+    """Neutralize user text that Excel would otherwise run as a formula (CSV injection)."""
+    if value[:1] in ("\t", "\r", "\n") or value.lstrip()[:1] in tuple("=+-@＝＋－＠"):
+        return "'" + value
+    return value
+
+
 @app.get("/api/reports/transactions/export")
 @login_required
 def export_transactions_csv():
@@ -1645,7 +1652,7 @@ def export_transactions_csv():
     for r in rows:
         type_label = "Gelir" if r["type"] == "income" else "Gider"
         amount_tl = f"{r['amount_cents'] / 100:.2f}".replace(".", ",")
-        writer.writerow([r["transaction_date"], type_label, r["category"], r["description"], amount_tl])
+        writer.writerow([r["transaction_date"], type_label, csv_text(r["category"]), csv_text(r["description"]), amount_tl])
 
     csv_data = "\ufeff" + output.getvalue()
     filename = f"hesap_islemler_{date.today().isoformat()}.csv"
@@ -1699,7 +1706,7 @@ def export_invoices_csv():
         st = status_labels.get(r["status"], r["status"])
 
         writer.writerow([
-            r["invoice_number"], r["customer_name"], r["issue_date"], r["due_date"],
+            csv_text(r["invoice_number"]), csv_text(r["customer_name"]), r["issue_date"], r["due_date"],
             st, total_tl, paid_tl, rem_tl
         ])
 
