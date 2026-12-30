@@ -29,6 +29,14 @@ def load_dotenv(path=None):
             os.environ[key] = value
 
 
+def database_path(environ=None):
+    """The database file: HESAP_DB_PATH (env or .env; relative to the project folder) or database/hesap.db."""
+    if environ is None:
+        load_dotenv()
+        environ = os.environ
+    return ROOT / (environ.get("HESAP_DB_PATH", "").strip() or "database/hesap.db")
+
+
 def load_secret_key(environ=None, key_file=None):
     """Return the session signing key without ever shipping a known default.
 

@@ -37,7 +37,7 @@ Küçük işletmelerin gelir-gider takibi yapabildiği, fatura kesebildiği ve m
 
 ## Gereksinimler
 
-- Python 3.10 veya üstü
+- Python 3.12 (`.python-version`; en az 3.11 gerekir)
 - `pip`
 - Güncel bir web tarayıcısı
 
@@ -65,7 +65,7 @@ Tarayıcıda [http://127.0.0.1:5500](http://127.0.0.1:5500) adresini açın. Uyg
 
 ## Yedekleme ve geri yükleme
 
-Bütün veriler tek bir dosyadadır: `database/hesap.db`. Yedek almak için sunucuyu durdurmanız gerekmez:
+Bütün veriler tek bir dosyadadır: `database/hesap.db` (veya `HESAP_DB_PATH`). `backups/` klasörü bu dosyanın yanında oluşturulur. Yedek almak için sunucuyu durdurmanız gerekmez:
 
 ```powershell
 python database/backup.py al                      # database/backups/ klasörüne tarihli bir kopya
@@ -90,6 +90,7 @@ Sunucu, proje klasöründeki `.env` dosyasını (varsa) açılışta otomatik ok
 | --- | --- |
 | `HESAP_SECRET_KEY` | Oturum çerezlerini imzalayan gizli anahtar. Üretimde zorunludur. |
 | `HESAP_HTTPS` | `1` ise üretim modu: `Secure` çerez, hata ayıklayıcı kapalı, demo hesabıyla giriş engelli, HSTS başlığı açık ve `HESAP_SECRET_KEY` zorunlu. |
+| `HESAP_DB_PATH` | Veritabanı dosyasının yolu. Varsayılan `database/hesap.db`. Klasör önceden var olmalıdır; yoksa sunucu başlamaz. Yedekleme ve kurulum komutları da bu dosyayı kullanır. |
 | `HESAP_PROXY_COUNT` | Uygulamanın önündeki güvenilen ters proxy sayısı. Varsayılan `0`: `X-Forwarded-For` başlığı yok sayılır. |
 
 `HESAP_SECRET_KEY` tanımlı değilse (yalnızca geliştirme) sunucu rastgele bir anahtar üretir ve `database/.secret_key` dosyasına kaydeder; böylece sunucu yeniden başladığında oturumlar düşmez. Kodda sabit bir varsayılan anahtar yoktur. Rastgele anahtar üretmek için: `python -c "import secrets; print(secrets.token_hex(32))"`
@@ -97,6 +98,58 @@ Sunucu, proje klasöründeki `.env` dosyasını (varsa) açılışta otomatik ok
 Bir adresten aynı kullanıcı adına 1 dakikada 10, bütün kullanıcı adlarına toplam 50 hatalı giriş yapılırsa yeni denemeler `429` alır; başarılı girişler sayılmaz. Kayıt isteklerinde sınır adres başına dakikada 10'dur. Şifre değiştirirken mevcut şifre, adresten bağımsız olarak hesap başına dakikada 10 kez hatalı girilebilir; kurtarma kodu oluşturma da aynı sayacı kullanır. Kurtarma koduyla şifre yenilemede giriştekiyle aynı sınırlar (10 ve 50) ayrıca sayılır. Uygulama bir proxy arkasındaysa `HESAP_PROXY_COUNT` değerini ayarlayın; yoksa bütün ziyaretçiler aynı adresten geliyor görünür. Sayaçlar bellekte tutulur: sunucu yeniden başlayınca sıfırlanır ve birden çok sunucu işlemi arasında paylaşılmaz.
 
 Yanıtlarda `Content-Security-Policy` başlığı gönderilir: tarayıcı yalnızca uygulamanın kendi script ve stil dosyalarını çalıştırır. Bu yüzden HTML'e satır içi `<script>`, `<style>`, `style="..."` veya `onclick="..."` eklemeyin; çalışmazlar. `HESAP_HTTPS=1` iken `Strict-Transport-Security` başlığı da (1 yıl) gönderilir.
+
+## Yayına alma
+
+Adımlar, alan adı sunucuya yönlendirilmiş bir Ubuntu 24.04 (Python 3.12) sunucusu içindir. Uygulamayı Gunicorn çalıştırır; HTTPS sertifikasını Caddy kendisi alır ve yeniler. Güvenlik duvarında 80 ve 443 numaralı bağlantı noktaları açık olmalıdır.
+
+1. Paketleri, uygulamanın kendi kullanıcısını ve kodu kurun:
+
+   ```bash
+   sudo apt update && sudo apt install -y git python3-venv caddy curl
+   sudo useradd --system --home-dir /opt/hesap --shell /usr/sbin/nologin hesap
+   sudo git clone https://github.com/aydemiralp0/online-accounting-system-web.git /opt/hesap
+   cd /opt/hesap
+   sudo python3 -m venv venv
+   sudo venv/bin/python -m pip install -r requirements.txt
+   ```
+
+2. Ayarları yazın. Gizli anahtar burada bir kez üretilir; değişirse bütün oturumlar kapanır:
+
+   ```bash
+   sudo tee .env > /dev/null <<EOF
+   HESAP_SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
+   HESAP_HTTPS=1
+   HESAP_PROXY_COUNT=1
+   HESAP_DB_PATH=/var/lib/hesap/hesap.db
+   EOF
+   sudo chown root:hesap .env && sudo chmod 640 .env
+   ```
+
+3. Servisi başlatın. `/var/lib/hesap` klasörünü servis, veritabanını uygulama ilk açılışta oluşturur:
+
+   ```bash
+   sudo cp deploy/hesap.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now hesap
+   curl http://127.0.0.1:8000/healthz      # {"status":"ok"}
+   ```
+
+4. `/etc/caddy/Caddyfile` dosyasının içeriğini kendi alan adınızla değiştirin ve `sudo systemctl reload caddy` çalıştırın:
+
+   ```text
+   hesap.example.com {
+       reverse_proxy 127.0.0.1:8000
+   }
+   ```
+
+`https://` adresini açıp hesabınızı oluşturun. Kayıt ekranı adresi bilen herkese açıktır; her yeni hesap yalnızca kendi işletmesini görür.
+
+- **Veriler:** Uygulama klasörünün dışındaki `/var/lib/hesap/hesap.db` dosyasındadır; servisin veya sunucunun yeniden başlatılması ve güncellemeler onu silmez.
+- **Yedek:** `cd /opt/hesap && sudo -u hesap venv/bin/python database/backup.py al`. Kopyayı sunucunun dışında da saklayın. Geri yüklerken önce `sudo systemctl stop hesap` ile servisi durdurun.
+- **Güncelleme:** Önce yedek alın, sonra `/opt/hesap` içinde `sudo git pull`, `sudo venv/bin/python -m pip install -r requirements.txt` ve `sudo systemctl restart hesap` çalıştırın.
+- **Hata kayıtları:** `sudo journalctl -u hesap -e`
+- **Tek işlem:** `gunicorn.conf.py` bir işlem ve sekiz iş parçacığı kullanır. `workers` değerini artırmayın; giriş sınırı sayaçları işlemler arasında paylaşılmaz.
 
 ## Veritabanı güncellemeleri
 
@@ -147,7 +200,7 @@ npm ci
 npx eslint app.js login.js
 ```
 
-Birim testleri, tarayıcı testleri ve denetim her push'ta GitHub Actions'ta çalışır. CI'da düşen tarayıcı testlerinin ekran görüntüsü ve izi, çalışmanın sayfasındaki `e2e-artifacts` dosyasından indirilebilir.
+Birim testleri, tarayıcı testleri ve denetim her push'ta GitHub Actions'ta çalışır. [Yayına alma](#yayına-alma) bölümündeki komutlar da temiz bir Ubuntu 24.04 makinesinde denenir. CI'da düşen tarayıcı testlerinin ekran görüntüsü ve izi, çalışmanın sayfasındaki `e2e-artifacts` dosyasından indirilebilir.
 
 Her mevcut kullanıcı kendi işletmesinin yöneticisi olur (`business_members`). Eski kayıtların ekleyeni ve değiştireni bilinmediği için boş kalır.
 
@@ -192,6 +245,8 @@ online-accounting-system-web/
 │   ├── init_db.py           # SQLite tablolarını kurar ve günceller (hesap oluşturmaz)
 │   ├── seed_demo.py         # Sunum ve test için 12 aylık örnek veri yükleyici
 │   └── schema.sql           # İlişkisel tablo tanımları (13 tablo)
+├── deploy/
+│   └── hesap.service        # Üretim sunucusunun systemd servisi
 ├── docs/
 │   ├── api.md               # Detaylı REST API referansı ve ER diyagramı
 │   └── panel-taslagi.md     # Özet paneli ve davranış taslağı
@@ -210,6 +265,7 @@ online-accounting-system-web/
 │   ├── dates.py             # Türkiye tarihi ve ay adları
 │   ├── db.py                # Veritabanı bağlantısı ve Türkçe arama
 │   ├── errors.py            # JSON hata yanıtları
+│   ├── health.py            # Sağlık kontrolü ucu (`/healthz`)
 │   ├── imports.py           # CSV'den işlem ve müşteri aktarma uçları
 │   ├── invoices.py          # Fatura ve tahsilat uçları, KDV ve toplam hesabı
 │   ├── members.py           # Üye, rol, davet ve işletme değiştirme uçları
@@ -231,8 +287,10 @@ online-accounting-system-web/
 ├── login.html               # Giriş ve kayıt ekranı
 ├── login.js                 # Giriş ve kayıt ekranının davranışı
 ├── server.py                # Giriş dosyası: sunucuyu başlatır (`python server.py`)
+├── gunicorn.conf.py         # Üretim sunucusunun ayarları
+├── .python-version          # Kullanılan Python sürümü
 ├── styles.css               # Açık/koyu tema ve duyarlı stiller
-├── requirements.txt         # Python bağımlılıkları (Flask, ReportLab, tzdata)
+├── requirements.txt         # Sürümleri sabitlenmiş Python bağımlılıkları
 ├── requirements-dev.txt     # Tarayıcı testleri ve Ruff (yalnızca geliştirme)
 ├── ruff.toml                # Python denetim kuralları
 ├── eslint.config.mjs        # JavaScript denetim kuralları

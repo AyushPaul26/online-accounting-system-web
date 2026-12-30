@@ -1,0 +1,22 @@
+# systemd servisi. Kurulum adımları README'nin "Yayına alma" bölümündedir.
+[Unit]
+Description=Hesap muhasebe uygulaması
+After=network.target
+
+[Service]
+Type=notify
+User=hesap
+WorkingDirectory=/opt/hesap
+ExecStart=/opt/hesap/venv/bin/gunicorn server:app
+Restart=on-failure
+# /var/lib/hesap klasörünü oluşturur; servis yalnızca oraya yazabilir.
+StateDirectory=hesap
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

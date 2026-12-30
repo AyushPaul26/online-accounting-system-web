@@ -200,6 +200,11 @@ Son sayfadan büyük `page` hata değildir: `items` boş, `total` doğru döner.
 
 ---
 
+### `GET /healthz`
+Sağlık kontrolü; oturum gerektirmez. Uygulama çalışıyor ve veritabanı okunabiliyorsa `200 OK` ile `{ "status": "ok" }`, veritabanına ulaşılamıyorsa `503 Service Unavailable` ile `{ "error": "Veritabanına ulaşılamıyor." }` döner.
+
+---
+
 ## 3. Kimlik Doğrulama (`Auth`) Uçları
 
 ### `POST /api/auth/register`

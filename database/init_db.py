@@ -2,13 +2,19 @@
 
 import re
 import sqlite3
+import sys
 import hashlib
 import secrets
 from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
-DB_PATH = HERE / "hesap.db"
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+
+from hesap.config import database_path
+
+DB_PATH = database_path()
 SCHEMA_PATH = HERE / "schema.sql"
 
 # Herkesin bildiği demo hesabı: yalnızca seed_demo.py oluşturur, HESAP_HTTPS=1 iken giriş yapamaz.
@@ -368,9 +374,14 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
         raise
 
 
-def initialize() -> None:
+def initialize(path: Path | None = None) -> None:
     """Create or upgrade the schema; existing accounts and records are kept."""
-    connection = sqlite3.connect(DB_PATH)
+    path = DB_PATH if path is None else path
+    if not path.parent.is_dir():
+        # Klasör oluşturulmaz: eksikse kalıcı disk bağlanmamış olabilir.
+        raise RuntimeError(f"Veritabanı klasörü bulunamadı: {path.parent}. "
+                           "Klasörü oluşturun veya HESAP_DB_PATH değerini düzeltin.")
+    connection = sqlite3.connect(path)
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -378,8 +389,8 @@ def initialize() -> None:
         connection.commit()
     finally:
         connection.close()
-    print(f"Veritabanı hazır: {DB_PATH}")
 
 
 if __name__ == "__main__":
     initialize()
+    print(f"Veritabanı hazır: {DB_PATH}")

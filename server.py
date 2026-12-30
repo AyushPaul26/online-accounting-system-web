@@ -63,5 +63,6 @@ ensure_database_schema()
 
 
 if __name__ == "__main__":
+    ensure_database_schema(create=True)
     # Üretimde (HESAP_HTTPS=1) Werkzeug hata ayıklayıcısı kapalı olmalıdır.
     app.run(host="127.0.0.1", port=5500, debug=os.environ.get("HESAP_HTTPS", "0") != "1")

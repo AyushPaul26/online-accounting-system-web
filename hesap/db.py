@@ -4,11 +4,9 @@ from contextlib import contextmanager
 import re
 import sqlite3
 
-from database.init_db import migrate_schema
-from hesap.config import ROOT
+from database.init_db import DB_PATH, initialize, migrate_schema
 
 
-DB_PATH = ROOT / "database" / "hesap.db"
 MAX_INTEGER = 2**63 - 1  # SQLite'ın saklayabildiği en büyük tam sayı
 MAX_SEARCH_LENGTH = 1000  # aranan alanların hepsinden uzun; SQLite 50.000 bayttan uzun LIKE kalıbında hata verir
 
@@ -55,8 +53,15 @@ def lock_for_write(connection):
     connection.execute("BEGIN IMMEDIATE")
 
 
-def ensure_database_schema():
-    """Upgrade an existing database file in place (no-op for new/up-to-date ones)."""
+def ensure_database_schema(create=False):
+    """Upgrade an existing database file in place; a missing one is created only with ``create``.
+
+    Importing the server must not create a file (tests import it too), so only the
+    real starts, ``python server.py`` and Gunicorn, pass ``create=True``.
+    """
+    if create:
+        initialize(DB_PATH)
+        return
     if not DB_PATH.exists():
         return
     connection = sqlite3.connect(DB_PATH)

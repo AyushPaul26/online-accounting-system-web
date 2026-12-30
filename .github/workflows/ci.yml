@@ -21,7 +21,7 @@ jobs:
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version-file: ".python-version"
           cache: "pip"
 
       - name: Install dependencies
@@ -31,7 +31,7 @@ jobs:
 
       - name: Verify Python syntax (py_compile)
         run: |
-          python -m py_compile server.py hesap/*.py database/init_db.py database/seed_demo.py
+          python -m py_compile server.py gunicorn.conf.py hesap/*.py database/init_db.py database/seed_demo.py
 
       - name: Verify database initialization and demo seed script
         run: |
@@ -58,7 +58,7 @@ jobs:
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version-file: ".python-version"
           cache: "pip"
           cache-dependency-path: requirements*.txt
 
@@ -92,7 +92,7 @@ jobs:
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version-file: ".python-version"
           cache: "pip"
           cache-dependency-path: requirements*.txt
 
@@ -122,3 +122,38 @@ jobs:
           path: e2e-artifacts/
           if-no-files-found: ignore
           retention-days: 7
+
+  production-setup:
+    name: README Production Setup (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # README'deki komutlar olduğu gibi çalışır; yalnızca GitHub'dan indirme yerine bu sürüm kopyalanır
+      - name: Run the commands from the README
+        run: |
+          sed -n '/^## Yayına alma/,/^## Veritabanı güncellemeleri/p' README.md \
+            | awk '/^ *```bash/{on=1; next} /^ *```/{on=0} on' | sed 's/^   //' > "$RUNNER_TEMP/steps.sh"
+          sed -i "s#git clone https://.* /opt/hesap#cp -r $GITHUB_WORKSPACE /opt/hesap#" "$RUNNER_TEMP/steps.sh"
+          grep -q "cp -r $GITHUB_WORKSPACE /opt/hesap" "$RUNNER_TEMP/steps.sh"
+          grep -q "systemctl enable --now hesap" "$RUNNER_TEMP/steps.sh"
+          bash -eux "$RUNNER_TEMP/steps.sh"
+
+      - name: Records and sessions survive a restart behind Caddy
+        run: |
+          printf 'localhost {\n    reverse_proxy 127.0.0.1:8000\n}\n' | sudo tee /etc/caddy/Caddyfile
+          sudo systemctl reload-or-restart caddy
+          send() { curl -fsS -k --retry 5 --retry-all-errors -b "$RUNNER_TEMP/jar" -c "$RUNNER_TEMP/jar" -H "Content-Type: application/json" "$@"; }
+          send https://localhost/healthz
+          send https://localhost/api/auth/register -d '{"username": "ayse", "password": "ilk_sifre_123"}' > /dev/null
+          send https://localhost/api/customers -d '{"name": "Deneme Ltd."}'
+          sudo systemctl restart hesap
+          send https://localhost/api/customers | grep "Deneme Ltd."
+          cd /opt/hesap && sudo -u hesap venv/bin/python database/backup.py al
+
+      - name: Show service logs
+        if: failure()
+        run: sudo journalctl -u hesap -u caddy --no-pager | tail -100
