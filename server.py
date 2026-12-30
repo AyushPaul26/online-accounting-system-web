@@ -1389,11 +1389,37 @@ def fit_text(value, font, size, max_width):
     return text.rstrip() + "…"
 
 
+def wrap_text(value, font, size, max_width):
+    """Split text into lines that fit the column; words longer than a line are broken."""
+    lines, line = [], ""
+    for word in pdf_text(value).split(" "):
+        joined = f"{line} {word}" if line else word
+        if pdfmetrics.stringWidth(joined, font, size) <= max_width:
+            line = joined
+            continue
+        if line:
+            lines.append(line)
+        line = ""
+        for char in word:
+            if line and pdfmetrics.stringWidth(line + char, font, size) > max_width:
+                lines.append(line)
+                line = ""
+            line += char
+    lines.append(line)
+    return lines
+
+
+def fit_size(text, font, size, max_width, smallest):
+    """Largest font size (down to `smallest`) at which the text fits."""
+    while size > smallest and pdfmetrics.stringWidth(text, font, size) > max_width:
+        size -= 1
+    return size
+
+
 def draw_business_name(c, business_name, y, max_width):
     """Draw the heading, using a smaller font for long names."""
-    name, size = pdf_text(business_name), 18
-    while size > 9 and pdfmetrics.stringWidth(name, PDF_FONT_BOLD, size) > max_width:
-        size -= 1
+    name = pdf_text(business_name)
+    size = fit_size(name, PDF_FONT_BOLD, 18, max_width, 9)
     c.setFont(PDF_FONT_BOLD, size)
     c.drawString(50, y, fit_text(name, PDF_FONT_BOLD, size, max_width))
 
@@ -1405,6 +1431,37 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
     load_pdf_fonts()
     c = canvas.Canvas(buf, pagesize=A4, initialFontName=PDF_FONT)
     width, height = A4
+    page = 1
+
+    def footer():
+        c.setFont(PDF_FONT, 8)
+        c.setFillColor(colors.HexColor("#777777"))
+        c.drawString(50, 40, "Hesap Ön Muhasebe Sistemi tarafından otomatik oluşturulmuştur.")
+        c.drawRightString(width - 50, 40, f"Sayfa {page}")
+
+    def new_page():
+        nonlocal page
+        footer()
+        c.showPage()
+        page += 1
+        c.setFont(PDF_FONT, 8)
+        c.setFillColor(colors.HexColor("#777777"))
+        heading = f"{business_name} - Fatura No: {invoice['invoice_number']}"
+        c.drawString(50, height - 40, fit_text(heading, PDF_FONT, 8, width - 100))
+        return height - 70
+
+    def table_header(y):
+        c.setFillColor(colors.HexColor("#f4f7f5"))
+        c.rect(50, y - 5, width - 100, 20, fill=True, stroke=False)
+        c.setFillColor(colors.HexColor("#1b3b2b"))
+        c.setFont(PDF_FONT_BOLD, 8)
+        c.drawString(60, y, "AÇIKLAMA")
+        c.drawRightString(355, y, "MİKTAR")
+        c.drawRightString(440, y, "BİRİM FİYAT")
+        c.drawRightString(width - 60, y, "TUTAR")
+        c.setFont(PDF_FONT, 8)
+        c.setFillColor(colors.black)
+        return y - 20
 
     # Header / Title
     draw_business_name(c, business_name, height - 60, width - 200)
@@ -1413,8 +1470,10 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
 
     c.setFont(PDF_FONT_BOLD, 16)
     c.drawRightString(width - 50, height - 60, "FATURA")
-    c.setFont(PDF_FONT, 10)
-    c.drawRightString(width - 50, height - 75, fit_text(f"No: {invoice['invoice_number']}", PDF_FONT, 10, 290))
+    number = pdf_text(f"No: {invoice['invoice_number']}")
+    number_size = fit_size(number, PDF_FONT, 10, 300, 6)
+    c.setFont(PDF_FONT, number_size)
+    c.drawRightString(width - 50, height - 75, fit_text(number, PDF_FONT, number_size, 300))
 
     # Line separator
     c.setLineWidth(1)
@@ -1425,9 +1484,11 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
     c.setFont(PDF_FONT_BOLD, 10)
     c.drawString(50, height - 110, "MÜŞTERİ:")
     c.setFont(PDF_FONT, 10)
-    c.drawString(50, height - 125, fit_text(invoice["customer_name"], PDF_FONT, 10, 270))
-    if invoice.get("customer_email"):
-        c.drawString(50, height - 140, fit_text(invoice["customer_email"], PDF_FONT, 10, 270))
+    y = height - 125
+    for value in (invoice["customer_name"], invoice.get("customer_email")):
+        for line in wrap_text(value, PDF_FONT, 10, 270) if value else ():
+            c.drawString(50, y, line)
+            y -= 15
 
     c.setFont(PDF_FONT_BOLD, 10)
     c.drawRightString(width - 160, height - 110, "Düzenleme Tarihi:")
@@ -1446,66 +1507,51 @@ def generate_invoice_pdf(business_name, invoice, items, payments):
     }.get(invoice["status"], invoice["status"].upper())
     c.drawString(width - 150, height - 140, status_tr)
 
-    # Table Header
-    y = height - 180
-    c.setFillColor(colors.HexColor("#f4f7f5"))
-    c.rect(50, y - 5, width - 100, 20, fill=True, stroke=False)
-
-    c.setFillColor(colors.HexColor("#1b3b2b"))
-    c.setFont(PDF_FONT_BOLD, 9)
-    c.drawString(60, y, "AÇIKLAMA")
-    c.drawRightString(360, y, "MİKTAR")
-    c.drawRightString(450, y, "BİRİM FİYAT")
-    c.drawRightString(width - 60, y, "TUTAR")
-
-    # Table Rows
-    c.setFont(PDF_FONT, 9)
-    c.setFillColor(colors.black)
-    y -= 20
+    # Table: long descriptions wrap, the header repeats on every page
+    y = table_header(min(height - 180, y - 25))
     for it in items:
+        lines = wrap_text(it["description"], PDF_FONT, 8, 255)
+        row_height = 7 + 11 * len(lines)
+        if y - row_height < 55:
+            y = table_header(new_page())
         unit_tl = it["unit_amount_cents"] / 100
         line_total_tl = (it["quantity"] * it["unit_amount_cents"]) / 100
-        c.drawString(60, y, pdf_text(it["description"][:45]))
-        c.drawRightString(360, y, str(it["quantity"]))
-        c.drawRightString(450, y, f"{unit_tl:,.2f} TL")
+        for index, line in enumerate(lines):
+            c.drawString(60, y - 11 * index, line)
+        c.drawRightString(355, y, str(it["quantity"]))
+        c.drawRightString(440, y, f"{unit_tl:,.2f} TL")
         c.drawRightString(width - 60, y, f"{line_total_tl:,.2f} TL")
-        y -= 18
+        y -= row_height
 
-    # Totals Section
+    # Totals Section: kept together, moved to a new page when it does not fit
+    totals = []
+    if invoice.get("vat_rate"):
+        totals.append(("ARA TOPLAM:", invoice["subtotal_cents"]))
+        totals.append((f"KDV (%{invoice['vat_rate']}):", invoice["vat_cents"]))
+    totals.append(("GENEL TOPLAM:", invoice["total_cents"]))
+    totals.append(("TAHSİL EDİLEN:", invoice["paid_cents"]))
+    totals.append(("KALAN BAKİYE:", invoice["remaining_cents"]))
+    totals = [(label, f"{cents / 100:,.2f} TL") for label, cents in totals]
+
+    if y - 15 * len(totals) < 55:
+        y = new_page()
     c.setStrokeColor(colors.HexColor("#dddddd"))
     c.line(50, y + 8, width - 50, y + 8)
     y -= 15
 
-    total_tl = invoice["total_cents"] / 100
-    paid_tl = invoice["paid_cents"] / 100
-    rem_tl = invoice["remaining_cents"] / 100
-
-    c.setFont(PDF_FONT_BOLD, 10)
-    if invoice.get("vat_rate"):
-        c.drawRightString(450, y, "ARA TOPLAM:")
-        c.drawRightString(width - 60, y, f"{invoice['subtotal_cents'] / 100:,.2f} TL")
+    widest = max(pdfmetrics.stringWidth(amount, PDF_FONT_BOLD, 11) for _, amount in totals)
+    label_x = min(440, width - 60 - widest - 12)
+    c.setFillColor(colors.black)
+    for index, (label, amount) in enumerate(totals):
+        is_last = index == len(totals) - 1
+        c.setFont(PDF_FONT_BOLD, 11 if is_last else 10)
+        if is_last:
+            c.setFillColor(colors.HexColor("#b34e42" if invoice["remaining_cents"] > 0 else "#24745b"))
+        c.drawRightString(label_x, y, label)
+        c.drawRightString(width - 60, y, amount)
         y -= 15
-        c.drawRightString(450, y, f"KDV (%{invoice['vat_rate']}):")
-        c.drawRightString(width - 60, y, f"{invoice['vat_cents'] / 100:,.2f} TL")
-        y -= 15
-    c.drawRightString(450, y, "GENEL TOPLAM:")
-    c.drawRightString(width - 60, y, f"{total_tl:,.2f} TL")
-    y -= 15
 
-    c.drawRightString(450, y, "TAHSİL EDİLEN:")
-    c.drawRightString(width - 60, y, f"{paid_tl:,.2f} TL")
-    y -= 15
-
-    c.setFont(PDF_FONT_BOLD, 11)
-    c.setFillColor(colors.HexColor("#b34e42") if rem_tl > 0 else colors.HexColor("#24745b"))
-    c.drawRightString(450, y, "KALAN BAKİYE:")
-    c.drawRightString(width - 60, y, f"{rem_tl:,.2f} TL")
-
-    # Footer note
-    c.setFont(PDF_FONT, 8)
-    c.setFillColor(colors.HexColor("#777777"))
-    c.drawString(50, 40, "Hesap Ön Muhasebe Sistemi tarafından otomatik oluşturulmuştur.")
-
+    footer()
     c.showPage()
     c.save()
     buf.seek(0)

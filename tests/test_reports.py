@@ -259,6 +259,60 @@ class ReportsExportApiTestCase(unittest.TestCase):
         self.assertNotIn(b"Helvetica", data)
         self.assert_no_overlap(drawn)
 
+    def test_long_invoice_pdf_continues_on_new_pages(self):
+        self.login()
+        items = [{"description": f"Kalem {i}", "quantity": 1, "unit_amount_cents": 10000 + i} for i in range(1, 61)]
+        invoice = self.create_invoice("FTR-60", items, vat_rate=20).get_json()
+        _, drawn = self.render_pdf(f"/api/reports/invoices/{invoice['id']}/pdf")
+        texts = [t[4] for t in drawn.texts]
+        self.assertEqual([t for t in texts if t.startswith("Kalem ")], [f"Kalem {i}" for i in range(1, 61)])
+        self.assertTrue(all(t[2] >= 40 for t in drawn.texts), "Sayfanın altına taşan metin var")
+        pages = max(t[0] for t in drawn.texts)
+        self.assertGreater(pages, 1)
+        for page in range(1, pages + 1):
+            on_page = drawn.on_page(page)
+            self.assertIn(f"Sayfa {page}", on_page)
+            if any(t.startswith("Kalem ") for t in on_page):
+                self.assertIn("AÇIKLAMA", on_page)
+                self.assertIn("BİRİM FİYAT", on_page)
+        self.assert_no_overlap(drawn)
+
+    def test_invoice_totals_stay_together_for_every_length(self):
+        """Kalem sayısı ne olursa olsun toplamlar tek sayfada ve altbilginin üstünde kalmalı."""
+        labels = ("ARA TOPLAM:", "KDV (%20):", "GENEL TOPLAM:", "TAHSİL EDİLEN:", "KALAN BAKİYE:")
+        invoice = {
+            "invoice_number": "FTR-1", "customer_name": "Müşteri", "customer_email": "", "issue_date": "2026-11-01",
+            "due_date": "2026-11-15", "status": "unpaid", "vat_rate": 20, "subtotal_cents": 9_999_999_999_999,
+            "vat_cents": 2_000_000_000_000, "total_cents": 11_999_999_999_999, "paid_cents": 0,
+            "remaining_cents": 11_999_999_999_999,
+        }
+        item = {"description": "Hizmet", "quantity": 100_000, "unit_amount_cents": 99_999_999}
+        for count in range(1, 75):
+            with self.subTest(count=count), mock.patch.object(server.canvas, "Canvas", RecordingCanvas):
+                server.generate_invoice_pdf("Güneş Ticaret", invoice, [item] * count, [])
+                drawn = RecordingCanvas.last
+                spots = [(t[0], t[2]) for t in drawn.texts if t[4] in labels]
+                self.assertEqual(len(spots), len(labels))
+                self.assertEqual(len({page for page, _ in spots}), 1)
+                self.assertGreater(min(y for _, y in spots), 50)
+                self.assertEqual(sum(t[4] == "Hizmet" for t in drawn.texts), count)
+                self.assert_no_overlap(drawn)
+
+    def test_long_descriptions_wrap_instead_of_being_cut(self):
+        self.login()
+        sentence = "İstanbul Beyoğlu şubesi için yıllık bakım, güncelleme ve çağrı desteği hizmeti (üçüncü dönem)"
+        solid = "Ğ" * 200
+        items = [{"description": text, "quantity": 100_000, "unit_amount_cents": 10_000_000}
+                 for text in (sentence, solid)]
+        customer = "Müşteri Ünvanı Uzun Şirketler Grubu Sanayi ve Ticaret Anonim Şirketi İstanbul Avrupa Şubesi"
+        invoice = self.create_invoice("Ş" * 50, items, customer_name=customer).get_json()
+        _, drawn = self.render_pdf(f"/api/reports/invoices/{invoice['id']}/pdf")
+        column = [t[4] for t in drawn.texts if t[1] == 60]
+        self.assertIn(sentence, " ".join(column))
+        self.assertIn(solid, "".join(column))
+        self.assertIn(customer, " ".join(t[4] for t in drawn.texts if t[1] == 50))
+        self.assert_no_overlap(drawn)
+
     def test_pdf_fonts_are_bundled_with_their_license(self):
         for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "LICENSE-dejavu.txt"):
             self.assertTrue((ROOT_DIR / "vendor" / "fonts" / name).is_file(), name)
