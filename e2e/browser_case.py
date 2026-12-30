@@ -44,8 +44,10 @@ def load_server():
     """Import ``server`` from a throwaway copy that has no database, key or .env file."""
     folder = tempfile.TemporaryDirectory(prefix="hesap-e2e-app-", ignore_cleanup_errors=True)
     copy = Path(folder.name).resolve()
-    (copy / "database").mkdir()
-    for pattern in ("*.py", "*.html", "*.js", "*.css", "*.svg", "*.jpg", "database/*.py", "database/*.sql"):
+    for name in ("database", "hesap"):
+        (copy / name).mkdir()
+    for pattern in ("*.py", "*.html", "*.js", "*.css", "*.svg", "*.jpg", "database/*.py", "database/*.sql",
+                    "hesap/*.py"):
         for source in REPO.glob(pattern):
             shutil.copy2(source, copy / source.relative_to(REPO))
     shutil.copytree(REPO / "vendor", copy / "vendor")

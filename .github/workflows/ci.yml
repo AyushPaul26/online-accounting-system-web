@@ -31,7 +31,7 @@ jobs:
 
       - name: Verify Python syntax (py_compile)
         run: |
-          python -m py_compile server.py database/init_db.py database/seed_demo.py
+          python -m py_compile server.py hesap/*.py database/init_db.py database/seed_demo.py
 
       - name: Verify database initialization and demo seed script
         run: |

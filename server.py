@@ -1,27 +1,32 @@
 """Local Flask API for the Hesap income and expense screen."""
 
-from contextlib import contextmanager
 import csv
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime  # noqa: F401 (datetime: testler server.datetime değerini değiştirir)
 from functools import wraps
-import hashlib
 import io
 import os
-from pathlib import Path
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
+from types import ModuleType
 import unicodedata
 from urllib.parse import quote
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.exceptions import HTTPException
 
-from database.init_db import DEMO_PASSWORD, check_password, migrate_schema
+from database.init_db import DEMO_PASSWORD, check_password, hash_password
+
+# Bu dosyada kullanılmayan adlar testler ve e2e altyapısı için dışa açılır (bkz. _ServerModule).
+from hesap.config import (
+    FONT_DIR, ROOT, SECRET_KEY_PLACEHOLDER, load_dotenv, load_secret_key, trusted_proxy_count,  # noqa: F401
+)
+from hesap.dates import ZoneInfo, ZoneInfoNotFoundError, load_app_timezone, today_local  # noqa: F401
+from hesap.db import DB_PATH, db, ensure_database_schema, lock_for_write, search_pattern  # noqa: F401
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -34,80 +39,21 @@ except ImportError:
     HAVE_REPORTLAB = False
 
 
-ROOT = Path(__file__).resolve().parent
-DB_PATH = ROOT / "database" / "hesap.db"
-FONT_DIR = ROOT / "vendor" / "fonts"
-SECRET_KEY_FILE = ROOT / "database" / ".secret_key"
-SECRET_KEY_PLACEHOLDER = "buraya-guclu-ve-rastgele-bir-anahtar-girin"
+class _ServerModule(ModuleType):
+    """Pass ``server.X = ...`` on to every hesap module that uses the name X.
 
-
-def load_dotenv(path=None):
-    """Load KEY=VALUE lines from .env into os.environ (existing variables win)."""
-    path = ROOT / ".env" if path is None else path
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key, value = key.strip(), value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
-
-
-def load_secret_key(environ=None, key_file=None):
-    """Return the session signing key without ever shipping a known default.
-
-    1. HESAP_SECRET_KEY (env or .env) wins; the .env.example placeholder is ignored.
-    2. With HESAP_HTTPS=1 (production) the variable is mandatory.
-    3. Otherwise a random key is generated once and kept in database/.secret_key,
-       so local sessions survive restarts. If that file cannot be written the key
-       stays in memory only.
+    The imports above are copies. Without this, a test that replaces
+    ``server.DB_PATH`` would silently keep working on the real database.
     """
-    environ = os.environ if environ is None else environ
-    key_file = SECRET_KEY_FILE if key_file is None else key_file
-    configured = environ.get("HESAP_SECRET_KEY", "").strip()
-    if configured and configured != SECRET_KEY_PLACEHOLDER:
-        return configured
-    if environ.get("HESAP_HTTPS", "0") == "1":
-        raise RuntimeError(
-            "HESAP_HTTPS=1 iken HESAP_SECRET_KEY ortam değişkeni zorunludur. "
-            "Örnek: python -c \"import secrets; print(secrets.token_hex(32))\""
-        )
-    try:
-        stored = key_file.read_text(encoding="utf-8").strip()
-        if len(stored) >= 32:
-            return stored
-    except OSError:
-        pass
-    generated = secrets.token_hex(32)
-    try:
-        key_file.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(generated)
-    except OSError:
-        pass
-    return generated
+
+    def __setattr__(self, name, value):
+        for key, module in list(sys.modules.items()):
+            if key.startswith("hesap.") and name in vars(module):
+                setattr(module, name, value)
+        super().__setattr__(name, value)
 
 
-def load_app_timezone():
-    try:
-        return ZoneInfo("Europe/Istanbul")
-    except ZoneInfoNotFoundError:
-        # Windows'ta tzdata paketi kurulu değilse; Türkiye 2016'dan beri sabit UTC+3 kullanıyor.
-        return timezone(timedelta(hours=3), "Europe/Istanbul")
-
-
-APP_TIMEZONE = load_app_timezone()
-
-
-def today_local():
-    """Today's date in Turkey, whatever time zone the server runs in."""
-    return datetime.now(APP_TIMEZONE).date()
+sys.modules[__name__].__class__ = _ServerModule
 
 
 load_dotenv()
@@ -139,14 +85,6 @@ AUTH_RATE_LIMIT_MAX_PER_ADDRESS = 50  # bir adresin bütün kullanıcı adların
 AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
 _AUTH_ATTEMPTS = {}
 _AUTH_LOCK = threading.Lock()
-
-
-def trusted_proxy_count(environ=None):
-    """Number of reverse proxies in front of the app (0: ignore X-Forwarded-For)."""
-    value = (os.environ if environ is None else environ).get("HESAP_PROXY_COUNT", "").strip() or "0"
-    if not re.fullmatch(r"[0-9]{1,2}", value):
-        raise RuntimeError("HESAP_PROXY_COUNT 0 veya daha büyük bir tam sayı olmalıdır.")
-    return int(value)
 
 
 def trust_proxies(count):
@@ -303,12 +241,6 @@ def starter_categories(connection, business_id):
     )
 
 
-def hash_password(password):
-    salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 260_000).hex()
-    return f"pbkdf2_sha256$260000${salt}${digest}"
-
-
 def password_rule_error(password):
     """Message for a password that breaks the rules for new passwords, else None."""
     if len(password) < 8:
@@ -344,40 +276,6 @@ def recovery_code_response(status=200, **fields):
     response.status_code = status
     response.headers["Cache-Control"] = "no-store"
     return response
-
-
-def search_key(text):
-    """Lowercase text for searching with Turkish letters.
-
-    I, İ, ı and i share one key, so "ışık" finds "IŞIK" and "info" still finds "INFO".
-    """
-    if text is None:
-        return None
-    return str(text).replace("İ", "i").replace("ı", "i").lower()
-
-
-def search_pattern(query):
-    """LIKE pattern for a "contains" search; use with ESCAPE '\\'."""
-    return "%" + re.sub(r"([\\%_])", r"\\\1", search_key(query)) + "%"
-
-
-@contextmanager
-def db():
-    """Yield a connection; commit on success, roll back on error, always close."""
-    connection = sqlite3.connect(DB_PATH)
-    try:
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.create_function("search_key", 1, search_key, deterministic=True)
-        with connection:
-            yield connection
-    finally:
-        connection.close()
-
-
-def lock_for_write(connection):
-    """Take SQLite's write lock before reading, so checks cannot act on stale data."""
-    connection.execute("BEGIN IMMEDIATE")
 
 
 @app.errorhandler(sqlite3.OperationalError)
@@ -2357,18 +2255,6 @@ def export_summary_pdf():
         mimetype="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
-
-
-def ensure_database_schema():
-    """Upgrade an existing database file in place (no-op for new/up-to-date ones)."""
-    if not DB_PATH.exists():
-        return
-    connection = sqlite3.connect(DB_PATH)
-    try:
-        migrate_schema(connection)
-        connection.commit()
-    finally:
-        connection.close()
 
 
 ensure_database_schema()
