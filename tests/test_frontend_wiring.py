@@ -67,8 +67,30 @@ class FrontendWiringTests(unittest.TestCase):
                 self.assertIn(refresh, source)
 
 
-    def test_invoice_status_filter_uses_the_same_rule_as_the_api(self):
-        self.assertIn('statusFilter==="overdue"?invoice.is_overdue:invoice.status===statusFilter', APP_JS)
+    def test_invoice_list_and_csv_share_the_server_side_filters(self):
+        fields = re.search(r"const invoiceFilters = \{(.+?)\};", APP_JS).group(1)
+        self.assertEqual(re.findall(r"(\w+):", fields), ["q", "customer_id", "status", "due_from", "due_to"])
+        for element_id in re.findall(r'"([\w-]+)"', fields):
+            with self.subTest(element_id):
+                self.assertRegex(INDEX_HTML, rf'<label[^>]*>[^<]+<(input|select) id="{element_id}"')
+        self.assertIn("query=invoiceQuery()", APP_JS)
+        self.assertIn("api(`/api/invoices${query}`,{signal:request.signal})", APP_JS)
+        self.assertIn("`/api/reports/invoices/export${invoiceQuery()}`", APP_JS)
+        self.assertNotIn("invoices.filter(", APP_JS)
+
+    def test_new_invoice_request_aborts_the_previous_one(self):
+        source = APP_JS[APP_JS.index("async function loadInvoices("):]
+        source = source[:source.index("\n}")]
+        self.assertIn("invoiceRequest?.abort();", source)
+        self.assertEqual(source.count("if(request.signal.aborted)return;"), 2)
+        self.assertRegex(INDEX_HTML, r'<p id="invoice-filter-status" class="sr-only" role="status">')
+
+    def test_customer_changes_refresh_the_invoice_customer_filter(self):
+        # customers yalnızca setCustomers içinde değişir; seçenekler de orada yenilenir.
+        self.assertEqual(len(re.findall(r"\bcustomers\s*=(?!=)", APP_JS)), 2)
+        source = APP_JS[APP_JS.index("function setCustomers(list)"):]
+        self.assertIn("customers=list;", source)
+        self.assertIn("new Option(customer.name,String(customer.id))", source[:source.index("\n}")])
 
 
     def test_new_dashboard_request_aborts_the_previous_one(self):

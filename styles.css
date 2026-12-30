@@ -1503,22 +1503,28 @@ dialog {
 
 /* Invoice status filters, balances and payment history */
 .invoice-filters {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: end;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 12px 10px;
   padding: 0 24px 18px;
 }
 .invoice-filters label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* uzun müşteri adı seçim kutusunu genişletmesin */
   gap: 6px;
   margin: 0;
-  min-width: 150px;
   color: var(--text-soft);
   font-size: 12px;
 }
+.invoice-filters .invoice-filter-wide,
+.invoice-filters .invoice-filter-customer {
+  grid-column: span 2;
+}
 .invoice-filters select,
 .invoice-filters input {
+  width: 100%;
+  min-width: 0;
   height: 38px;
   padding: 0 10px;
   border: 1px solid var(--input-border);
@@ -1529,6 +1535,7 @@ dialog {
   font-size: 12px;
 }
 .invoice-filters .secondary {
+  justify-self: start;
   height: 38px;
   padding: 0 12px;
 }
@@ -1618,15 +1625,15 @@ dialog {
 }
 @media (max-width: 720px) {
   .invoice-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     padding: 0 16px 16px;
-    align-items: stretch;
   }
-  .invoice-filters label {
-    flex: 1;
-    min-width: calc(50% - 8px);
+  .invoice-filters .invoice-filter-customer {
+    grid-column: auto;
   }
   .invoice-filters .secondary {
-    align-self: end;
+    grid-column: span 2;
+    justify-self: stretch;
   }
   .invoice-table {
     min-width: 900px;

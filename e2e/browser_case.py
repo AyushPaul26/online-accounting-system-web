@@ -165,9 +165,9 @@ class BrowserTestCase(unittest.TestCase):
     def add_customer(self, name="Örnek Ltd."):
         return self.post("/api/customers", name=name, email="", phone="")
 
-    def add_invoice(self, customer, number="FTR-1", cents=100_000, vat_rate=20):
+    def add_invoice(self, customer, number="FTR-1", cents=100_000, vat_rate=20, due_date=TODAY):
         return self.post(
-            "/api/invoices", customer_id=customer["id"], invoice_number=number, issue_date=TODAY, due_date=TODAY,
+            "/api/invoices", customer_id=customer["id"], invoice_number=number, issue_date=TODAY, due_date=due_date,
             vat_rate=vat_rate, items=[{"description": "Danışmanlık", "quantity": 1, "unit_amount_cents": cents}])
 
     def add_transaction(self, description="Web tasarım", cents=125_050, category=INCOME_CATEGORY, kind="income"):
@@ -197,6 +197,16 @@ class BrowserTestCase(unittest.TestCase):
     def row_button(self, row, label):
         """Satırdaki düğme; erişilebilir adlar kayıt metnini de içerdiği için görünen yazısıyla bulunur."""
         return row.locator("button").filter(has_text=re.compile(rf"^{re.escape(label)}$"))
+
+    def invoice_filter(self, label):
+        """Fatura listesinin üstündeki arama veya filtre alanı."""
+        return self.page.get_by_role("search", name="Fatura filtreleri").get_by_label(label)
+
+    def expect_invoices(self, *numbers):
+        """Listede sırasıyla yalnızca bu faturalar olmalı (en yeni üstte)."""
+        expect(self.page.locator("#invoice-rows .invoice-number-cell")).to_have_text(list(numbers))
+        expect(self.page.locator("#invoice-count")).to_have_text(str(len(numbers)))
+        expect(self.page.locator("#invoice-table-wrap")).to_be_visible(visible=bool(numbers))
 
     def expect_toast(self, text):
         expect(self.page.locator("#toast")).to_have_text(text)
