@@ -1,7 +1,13 @@
-"""Today's date in Turkey."""
+"""Today's date in Turkey and the Turkish month names."""
 
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+MONTH_NAMES_TR = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+]
 
 
 def load_app_timezone():

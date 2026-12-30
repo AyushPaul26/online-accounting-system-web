@@ -11,9 +11,9 @@ from flask import Blueprint, Response, jsonify, request, session
 from hesap.dates import today_local
 from hesap.db import db
 from hesap.invoices import INVOICE_AMOUNTS_SQL, as_invoice_summary
-from hesap.pdf import HAVE_REPORTLAB, MONTH_NAMES_TR, generate_invoice_pdf, generate_summary_pdf
+from hesap.pdf import HAVE_REPORTLAB, generate_invoice_pdf, generate_summary_pdf
 from hesap.security import login_required
-from hesap.transactions import as_record
+from hesap.summary import load_summary
 
 
 bp = Blueprint("reports", __name__)
@@ -199,115 +199,17 @@ def export_summary_pdf():
         return jsonify(error="Geçersiz dönem parametreleri."), 400
 
     business_id = session["business_id"]
-    month_str = f"{year}-{month:02d}"
 
     with db() as connection:
         biz = connection.execute("SELECT name FROM businesses WHERE id = ?", (business_id,)).fetchone()
         biz_name = biz["name"] if biz else "İşletmem"
-
-        rows_m = connection.execute("""
-            SELECT type, COALESCE(SUM(amount_cents), 0) AS total
-            FROM transactions
-            WHERE business_id = ? AND transaction_date LIKE ?
-            GROUP BY type
-        """, (business_id, f"{month_str}-%")).fetchall()
-
-        m_inc = 0
-        m_exp = 0
-        for r in rows_m:
-            if r["type"] == "income":
-                m_inc = r["total"]
-            elif r["type"] == "expense":
-                m_exp = r["total"]
-
-        pending_rows = connection.execute(f"""
-            SELECT 
-                i.id, i.due_date,
-                {INVOICE_AMOUNTS_SQL},
-                COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
-            FROM invoices i
-            WHERE i.business_id = ? AND i.status IN ('unpaid', 'partially_paid')
-        """, (business_id,)).fetchall()
-
-        pending_tot = sum(max(0, p["total_cents"] - p["paid_cents"]) for p in pending_rows)
-
-        cat_rows = connection.execute("""
-            SELECT c.name AS category, SUM(t.amount_cents) AS total_cents
-            FROM transactions t
-            JOIN categories c ON c.id = t.category_id
-            WHERE t.business_id = ? AND t.type = 'expense' AND t.transaction_date LIKE ?
-            GROUP BY c.id
-            ORDER BY total_cents DESC
-        """, (business_id, f"{month_str}-%")).fetchall()
-
-        categories_breakdown = []
-        for cr in cat_rows:
-            pct = round((cr["total_cents"] / m_exp * 100), 1) if m_exp > 0 else 0.0
-            categories_breakdown.append({
-                "category": cr["category"],
-                "cents": cr["total_cents"],
-                "percentage": pct,
-            })
-
-        today_iso = today.isoformat()
-        overdue_tot = sum(
-            max(0, p["total_cents"] - p["paid_cents"]) for p in pending_rows if p["due_date"] < today_iso
-        )
-
-        monthly_series = [
-            {"month": f"{i:02d}", "month_name": MONTH_NAMES_TR[i - 1],
-             "income_cents": 0, "expense_cents": 0, "net_cents": 0}
-            for i in range(1, 13)
-        ]
-        for yr in connection.execute("""
-            SELECT CAST(strftime('%m', transaction_date) AS INTEGER) AS m, type, SUM(amount_cents) AS total
-            FROM transactions
-            WHERE business_id = ? AND transaction_date LIKE ?
-            GROUP BY m, type
-        """, (business_id, f"{year}-%")).fetchall():
-            if 1 <= yr["m"] <= 12:
-                key = "income_cents" if yr["type"] == "income" else "expense_cents"
-                monthly_series[yr["m"] - 1][key] = yr["total"]
-        for item in monthly_series:
-            item["net_cents"] = item["income_cents"] - item["expense_cents"]
-
-        recent_rows = connection.execute("""
-            SELECT t.id, t.type, t.amount_cents, t.transaction_date, t.description, c.name AS category
-            FROM transactions t JOIN categories c ON c.id = t.category_id
-            WHERE t.business_id = ? AND t.transaction_date LIKE ?
-            ORDER BY t.transaction_date DESC, t.id DESC LIMIT 5
-        """, (business_id, f"{month_str}-%")).fetchall()
-        recent_transactions = [as_record(r) for r in recent_rows]
-
-        pending_invoice_rows = connection.execute(f"""
-            SELECT i.invoice_number, c.name AS customer_name, i.due_date,
-                   {INVOICE_AMOUNTS_SQL},
-                   COALESCE((SELECT SUM(amount_cents) FROM invoice_payments WHERE invoice_id = i.id), 0) AS paid_cents
-            FROM invoices i JOIN customers c ON c.id = i.customer_id
-            WHERE i.business_id = ? AND i.status IN ('unpaid', 'partially_paid')
-            ORDER BY i.due_date ASC, i.id ASC LIMIT 5
-        """, (business_id,)).fetchall()
-        pending_invoices = [{
-            "invoice_number": r["invoice_number"],
-            "customer_name": r["customer_name"],
-            "due_date": r["due_date"],
-            "remaining_cents": max(0, r["total_cents"] - r["paid_cents"]),
-            "is_overdue": r["due_date"] < today_iso,
-        } for r in pending_invoice_rows]
-
-    cards = {
-        "income_cents": m_inc,
-        "expense_cents": m_exp,
-        "net_cents": m_inc - m_exp,
-        "pending_receivables_cents": pending_tot,
-        "overdue_receivables_cents": overdue_tot,
-    }
+        summary = load_summary(connection, business_id, year, month, today)
 
     pdf_bytes = generate_summary_pdf(
-        biz_name, year, month, cards, categories_breakdown,
-        monthly_series=monthly_series,
-        recent_transactions=recent_transactions,
-        pending_invoices=pending_invoices,
+        biz_name, year, month, summary["cards"], summary["charts"]["categories_breakdown"],
+        monthly_series=summary["charts"]["monthly_series"],
+        recent_transactions=summary["lists"]["recent_transactions"],
+        pending_invoices=summary["lists"]["pending_invoices"],
     )
     filename = f"mali_ozet_{year}_{month:02d}.pdf"
 

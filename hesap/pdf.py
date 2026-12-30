@@ -4,7 +4,7 @@ import io
 import threading
 
 from hesap.config import FONT_DIR
-from hesap.dates import today_local
+from hesap.dates import MONTH_NAMES_TR, today_local
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -17,11 +17,6 @@ except ImportError:
     HAVE_REPORTLAB = False
     canvas = None
 
-
-MONTH_NAMES_TR = [
-    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
-    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
-]
 
 PDF_FONT = "DejaVuSans"
 PDF_FONT_BOLD = "DejaVuSans-Bold"
