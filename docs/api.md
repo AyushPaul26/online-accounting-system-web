@@ -197,7 +197,7 @@ Eski sürümde tarayıcının `localStorage` alanında tutulan kayıtları verit
 ### `GET /api/customers`
 İşletmeye kayıtlı müşterileri alfabetik sırayla listeler.
 - **Sorgu Parametreleri (İsteğe Bağlı):**
-  - `?q=aranacak_kelime`: Müşteri adı, e-posta veya telefona göre filtreler.
+  - `?q=aranacak_kelime`: Müşteri adı, e-posta veya telefona göre filtreler. Büyük/küçük harf ayrımı Türkçe harflerde de yok sayılır (`şirin`, `ŞİRİN` kaydını bulur; `ı` ve `i` eş sayılır); `%` ve `_` düz karakter olarak aranır.
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   [
@@ -243,7 +243,7 @@ Faturaları özet tutarlarıyla birlikte listeler.
   - `?status=unpaid` (`unpaid`, `partially_paid`, `paid`, `cancelled` veya `overdue`). `overdue` = ödenmemiş/kısmi ödenmiş ve vadesi geçmiş faturalar. Bilinmeyen değerde `400` döner.
   - `?customer_id=1`
   - `?month=2026-11`
-  - `?q=FTR-2026` (Fatura no veya müşteri adı araması)
+  - `?q=FTR-2026` (Fatura no veya müşteri adı araması; kurallar müşteri aramasıyla aynıdır)
 - **Başarılı Yanıt (`200 OK`):**
   ```json
   [

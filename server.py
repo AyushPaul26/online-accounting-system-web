@@ -204,6 +204,21 @@ def check_password(password_hash, password):
         return False
 
 
+def search_key(text):
+    """Lowercase text for searching with Turkish letters.
+
+    I, İ, ı and i share one key, so "ışık" finds "IŞIK" and "info" still finds "INFO".
+    """
+    if text is None:
+        return None
+    return str(text).replace("İ", "i").replace("ı", "i").lower()
+
+
+def search_pattern(query):
+    """LIKE pattern for a "contains" search; use with ESCAPE '\\'."""
+    return "%" + re.sub(r"([\\%_])", r"\\\1", search_key(query)) + "%"
+
+
 @contextmanager
 def db():
     """Yield a connection; commit on success, roll back on error, always close."""
@@ -211,6 +226,7 @@ def db():
     try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
+        connection.create_function("search_key", 1, search_key, deterministic=True)
         with connection:
             yield connection
     finally:
@@ -683,11 +699,12 @@ def list_customers():
     business_id = session["business_id"]
     with db() as connection:
         if query:
-            like_query = f"%{query}%"
-            rows = connection.execute("""
+            like_query = search_pattern(query)
+            rows = connection.execute(r"""
                 SELECT id, name, email, phone, created_at
                 FROM customers
-                WHERE business_id=? AND (name LIKE ? OR email LIKE ? OR phone LIKE ?)
+                WHERE business_id=? AND (search_key(name) LIKE ? ESCAPE '\'
+                    OR search_key(email) LIKE ? ESCAPE '\' OR search_key(phone) LIKE ? ESCAPE '\')
                 ORDER BY name COLLATE NOCASE ASC
             """, (business_id, like_query, like_query, like_query)).fetchall()
         else:
@@ -813,8 +830,8 @@ def list_invoices():
         sql += " AND i.issue_date LIKE ?"
         params.append(f"{month}%")
     if query:
-        sql += " AND (i.invoice_number LIKE ? OR c.name LIKE ?)"
-        params.extend([f"%{query}%", f"%{query}%"])
+        sql += r" AND (search_key(i.invoice_number) LIKE ? ESCAPE '\' OR search_key(c.name) LIKE ? ESCAPE '\')"
+        params.extend([search_pattern(query)] * 2)
 
     sql += " ORDER BY i.issue_date DESC, i.id DESC"
 
