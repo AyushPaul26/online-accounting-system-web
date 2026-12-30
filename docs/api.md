@@ -34,6 +34,7 @@ erDiagram
         TEXT username UK
         TEXT password_hash
         INTEGER business_id FK
+        TEXT session_key
         TEXT created_at
     }
     categories {
@@ -92,7 +93,7 @@ erDiagram
 
 - **Temel Adres (Base URL):** `http://127.0.0.1:5500`
 - **Veri Biçimi:** İstek ve yanıt gövdeleri `Content-Type: application/json` biçimindedir.
-- **Kimlik Doğrulama:** `/api/auth/*` dışındaki tüm uçlar aktif Flask oturumu (`session["business_id"]`) gerektirir. Oturum yoksa `401 Unauthorized` döner:
+- **Kimlik Doğrulama:** `/api/auth/*` dışındaki tüm uçlar aktif Flask oturumu gerektirir. Çerezdeki kullanıcı, işletme ve oturum anahtarı her istekte veritabanıyla karşılaştırılır. Oturum yoksa veya eşleşme bozulmuşsa (ör. hesap silinmişse) oturum temizlenir ve `401 Unauthorized` döner:
   ```json
   { "error": "Oturum açmanız gerekiyor." }
   ```

@@ -147,10 +147,34 @@ def apply_security_headers(response):
     return response
 
 
+def start_session(user):
+    """Bind the cookie to one specific user row, not just to reusable numeric ids."""
+    session.clear()
+    for field in ("user_id", "username", "business_id", "session_key"):
+        session[field] = user[field]
+
+
+def has_valid_session():
+    """True when the cookie still matches the user and business in the database.
+
+    SQLite can hand out a deleted id again, so ids alone do not prove identity;
+    the random ``users.session_key`` does.
+    """
+    user_id, business_id, session_key = (session.get(k) for k in ("user_id", "business_id", "session_key"))
+    if not user_id or not business_id or not isinstance(session_key, str) or not session_key:
+        return False
+    with db() as connection:
+        user = connection.execute(
+            "SELECT session_key FROM users WHERE id = ? AND business_id = ?", (user_id, business_id)
+        ).fetchone()
+    return user is not None and secrets.compare_digest(user["session_key"].encode(), session_key.encode())
+
+
 def login_required(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
-        if "business_id" not in session:
+        if not has_valid_session():
+            session.clear()
             return jsonify(error="Oturum açmanız gerekiyor."), 401
         return function(*args, **kwargs)
     return wrapped
@@ -390,14 +414,14 @@ def category_id(connection, business_id, kind, category):
 
 @app.get("/")
 def index():
-    if "business_id" not in session:
+    if not has_valid_session():
         return redirect("/giris")
     return send_from_directory(ROOT, "index.html")
 
 
 @app.get("/giris")
 def login_page():
-    if "business_id" in session:
+    if has_valid_session():
         return redirect("/")
     return send_from_directory(ROOT, "login.html")
 
@@ -412,15 +436,12 @@ def login():
         return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
     with db() as connection:
         user = connection.execute(
-            "SELECT id, username, password_hash, business_id FROM users WHERE username=?",
+            "SELECT id AS user_id, username, password_hash, business_id, session_key FROM users WHERE username=?",
             (username.strip(),),
         ).fetchone()
     if not user or not check_password(user["password_hash"], password):
         return jsonify(error="Kullanıcı adı veya şifre hatalı."), 401
-    session.clear()
-    session["user_id"] = user["id"]
-    session["username"] = user["username"]
-    session["business_id"] = user["business_id"]
+    start_session(user)
     return jsonify(username=user["username"])
 
 
@@ -441,15 +462,17 @@ def register():
             cursor = connection.execute("INSERT INTO businesses (name) VALUES (?)", (f"{username} işletmesi",))
             business_id = cursor.lastrowid
             connection.execute(
-                "INSERT INTO users (username, password_hash, business_id) VALUES (?, ?, ?)",
-                (username, hash_password(password), business_id),
+                "INSERT INTO users (username, password_hash, business_id, session_key) VALUES (?, ?, ?, ?)",
+                (username, hash_password(password), business_id, secrets.token_hex(16)),
             )
             starter_categories(connection, business_id)
-            user_id = connection.execute("SELECT id FROM users WHERE business_id=?", (business_id,)).fetchone()["id"]
+            user = connection.execute(
+                "SELECT id AS user_id, username, business_id, session_key FROM users WHERE business_id=?",
+                (business_id,),
+            ).fetchone()
     except sqlite3.IntegrityError:
         return jsonify(error="Bu kullanıcı adı zaten kullanılıyor."), 409
-    session.clear()
-    session["user_id"], session["username"], session["business_id"] = user_id, username, business_id
+    start_session(user)
     return jsonify(username=username, message="Kayıt başarılı. Hesabınız açılıyor…"), 201
 
 

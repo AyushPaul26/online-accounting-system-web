@@ -12,6 +12,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from database.seed_demo import seed_demo_data
 import server
+from tests.helpers import sign_in
 
 
 class SeedDemoTestCase(unittest.TestCase):
@@ -43,9 +44,7 @@ class SeedDemoTestCase(unittest.TestCase):
         self.assertEqual(stats2["transactions"], stats1["transactions"])
 
         # Oturum açıp Dashboard API'den tüm 12 ayın dolu geldiğini doğrula
-        with self.client.session_transaction() as sess:
-            sess["business_id"] = stats2["business_id"]
-            sess["username"] = "user"
+        sign_in(self.client, stats2["business_id"])
 
         res = self.client.get("/api/dashboard/summary")
         self.assertEqual(res.status_code, 200)

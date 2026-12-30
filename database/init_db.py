@@ -21,13 +21,27 @@ def hash_password(password: str) -> str:
 _LEGACY_VAT_ITEM = re.compile(r"^KDV \(%(1|10|20)\)$")
 
 
+def _add_session_keys(connection: sqlite3.Connection) -> None:
+    """Give every user a random key that ties session cookies to that exact user."""
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+    if not columns:
+        return
+    if "session_key" not in columns:
+        # ALTER TABLE rastgele bir varsayılana izin vermez; değerler aşağıda doldurulur.
+        connection.execute("ALTER TABLE users ADD COLUMN session_key TEXT NOT NULL DEFAULT ''")
+    connection.execute("UPDATE users SET session_key = lower(hex(randomblob(16))) WHERE session_key = ''")
+
+
 def migrate_schema(connection: sqlite3.Connection) -> None:
     """Bring an older database up to date (idempotent).
+
+    v3: ``users.session_key`` (see ``_add_session_keys``).
 
     v2: ``invoices.vat_rate``. Earlier versions stored VAT as an invoice line
     named ``KDV (%20)``; those lines are converted to the new column, but only
     when the amount matches exactly, so invoice totals never change.
     """
+    _add_session_keys(connection)
     columns = {row[1] for row in connection.execute("PRAGMA table_info(invoices)")}
     if not columns or "vat_rate" in columns:
         return

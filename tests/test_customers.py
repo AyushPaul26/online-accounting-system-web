@@ -11,6 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 import server
+from tests.helpers import sign_in
 from database.init_db import hash_password
 
 
@@ -57,9 +58,7 @@ class CustomerApiTestCase(unittest.TestCase):
             pass
 
     def login(self, business_id):
-        with self.client.session_transaction() as sess:
-            sess["business_id"] = business_id
-            sess["username"] = f"user_{business_id}"
+        sign_in(self.client, business_id)
 
     def test_unauthorized_access(self):
         """Oturum açmamış kullanıcılar müşteri listesine veya eklemeye erişemez (401 dönmeli)."""

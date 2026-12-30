@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT_DIR))
 
 import server
 from database.init_db import hash_password, migrate_schema
+from tests.helpers import sign_in
 
 SCHEMA_PATH = ROOT_DIR / "database" / "schema.sql"
 
@@ -53,10 +54,7 @@ class BaseCase(unittest.TestCase):
 
     @staticmethod
     def login(client, business_id, username):
-        with client.session_transaction() as sess:
-            sess["business_id"] = business_id
-            sess["user_id"] = 1
-            sess["username"] = username
+        sign_in(client, business_id)
 
     def make_invoice(self, number="FTR-1", unit=10000, qty=2, vat_rate=None, issue=None, due=None):
         today = date.today()

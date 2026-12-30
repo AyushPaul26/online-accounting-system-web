@@ -11,6 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 import server
+from tests.helpers import sign_in
 from database.init_db import hash_password
 
 
@@ -47,9 +48,7 @@ class ReportsExportApiTestCase(unittest.TestCase):
             pass
 
     def login(self):
-        with self.client.session_transaction() as sess:
-            sess["business_id"] = self.biz_id
-            sess["username"] = "report_user"
+        sign_in(self.client, self.biz_id)
 
     def test_unauthorized_exports(self):
         """Oturumsuz rapor indirme istekleri 401 dönmeli."""
