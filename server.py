@@ -669,6 +669,13 @@ def login_script():
     return send_from_directory(ROOT, "login.js")
 
 
+@app.get("/favicon.svg")
+@app.get("/favicon.ico")
+def favicon():
+    # Tarayıcılar /favicon.ico adresini kendiliğinden de ister; ikisi de aynı SVG simgeyi döner.
+    return send_from_directory(ROOT, "favicon.svg", mimetype="image/svg+xml", max_age=86400)
+
+
 @app.get("/vendor/chart.umd.js")
 def chart_library():
     # Chart.js yerel olarak sunulur; sunum sırasında internet bağlantısı gerekmez.

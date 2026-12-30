@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP_JS = (ROOT / "app.js").read_text(encoding="utf-8")
 INDEX_HTML = (ROOT / "index.html").read_text(encoding="utf-8")
+STYLES_CSS = (ROOT / "styles.css").read_text(encoding="utf-8")
 
 
 class FrontendWiringTests(unittest.TestCase):
@@ -51,6 +52,115 @@ class FrontendWiringTests(unittest.TestCase):
         self.assertLess(library, script)
         self.assertTrue((ROOT / "vendor" / "chart.umd.js").is_file())
         self.assertTrue((ROOT / "vendor" / "LICENSE-chartjs.md").is_file())
+
+
+    def test_payment_changes_refresh_the_transactions_list(self):
+        refresh = 'if(currentRoute==="transactions")refreshRecords();'
+        add_flow = APP_JS[APP_JS.index('$("invoice-payment-form").addEventListener("submit"'):]
+        add_flow = add_flow[:add_flow.index("\n});")]
+        delete_flow = APP_JS[APP_JS.index("async function deleteInvoicePayment("):]
+        delete_flow = delete_flow[:delete_flow.index("\n}")]
+        for label, source in (("ekleme", add_flow), ("silme", delete_flow)):
+            with self.subTest(label):
+                self.assertIn(refresh, source)
+
+
+    def test_invoice_status_filter_uses_the_same_rule_as_the_api(self):
+        self.assertIn('statusFilter==="overdue"?invoice.is_overdue:invoice.status===statusFilter', APP_JS)
+
+
+    def test_new_dashboard_request_aborts_the_previous_one(self):
+        source = APP_JS[APP_JS.index("async function loadDashboard()"):]
+        source = source[:source.index("\n}")]
+        self.assertIn("dashboardRequest?.abort();dashboardRequest=request;", source)
+        self.assertIn("{signal:request.signal}", source)
+        self.assertIn("if(request.signal.aborted)return;", source)
+
+
+    def test_add_customer_link_closes_the_invoice_dialog(self):
+        self.assertIn('id="invoice-add-customer"', INDEX_HTML)
+        source = APP_JS[APP_JS.index('$("invoice-add-customer").addEventListener("click"'):]
+        source = source[:source.index("\n});")]
+        self.assertLess(source.index('$("invoice-dialog").close()'), source.index("openCustomerDialog()"))
+
+
+    def test_legacy_records_are_imported_only_after_confirmation(self):
+        source = APP_JS[APP_JS.index("async function offerLegacyImport()"):]
+        source = source[:source.index("\n}")]
+        asked = source.index("if (!confirm(")
+        self.assertIn("${legacy.length} kayıt", source[asked:])
+        self.assertLess(asked, source.index("/api/transactions/import"))
+        self.assertLess(asked, source.index("localStorage.removeItem(storageKey)"))
+        self.assertIn("sessionStorage.setItem(importDeclinedKey", source)
+        self.assertEqual(APP_JS.count("/api/transactions/import"), 1)
+        self.assertEqual(APP_JS.count("localStorage.removeItem(storageKey)"), 1)
+
+
+    def test_dates_follow_turkey_time(self):
+        self.assertIn('const timeZone = "Europe/Istanbul";', APP_JS)
+        self.assertIn("formatTimestamp(customer.created_at)", APP_JS)
+        self.assertNotIn("created_at?.slice", APP_JS)
+        # "Bugün" yalnızca today() ile alınır; tarayıcının saat dilimine göre gün/ay/yıl okunmaz.
+        self.assertNotRegex(APP_JS, r"\.get(FullYear|Month|Date)\(\)")
+
+
+    def test_toast_moves_into_the_open_dialog_and_is_announced(self):
+        self.assertIn('topLayer().append($("toast"))', APP_JS)
+        self.assertIn('region.setAttribute("role", "status")', APP_JS)
+        self.assertIn('attributeFilter: ["open"]', APP_JS)
+        # Görünen kutu taşındığı için duyuruyu ayrı alan yapar; metin iki kez okunmamalı.
+        self.assertRegex(INDEX_HTML, r'<div id="toast" aria-hidden="true" hidden>')
+
+
+    def test_monthly_charts_have_a_text_table(self):
+        for key in ("monthly-chart", "net-chart"):
+            with self.subTest(key):
+                self.assertRegex(INDEX_HTML, rf'<canvas id="{key}"[^>]*aria-describedby="{key}-data-summary"')
+                self.assertRegex(INDEX_HTML, rf'<details class="chart-data" id="{key}-data"><summary id="{key}-data-summary">')
+                self.assertIn(f'fill("{key}-rows"', APP_JS)
+        self.assertIn("renderChartTables(series,period.year);", APP_JS)
+
+
+    def test_failed_dashboard_request_hides_stale_data_and_offers_retry(self):
+        source = APP_JS[APP_JS.index("async function loadDashboard()"):]
+        source = source[:source.index("\n}")]
+        failure = source[source.index("}catch(error){"):]
+        self.assertLess(failure.index("if(request.signal.aborted)return;"), failure.index('$("dashboard-content").hidden=true;'))
+        self.assertIn('$("dashboard-retry").hidden=false;', failure)
+        # İçerik, grafikler çizilmeden önce görünür olmalı; gizli alanda çizilen grafik sıfır boyutlu kalır.
+        self.assertLess(source.index('$("dashboard-content").hidden=false;'), source.index("drawDashboardCharts();"))
+        content = INDEX_HTML[INDEX_HTML.index('id="dashboard-content"'):INDEX_HTML.index('id="view-transactions"')]
+        for element_id in ("dashboard-income", "monthly-chart", "monthly-chart-data", "net-chart-data", "dashboard-recent-rows"):
+            self.assertIn(f'id="{element_id}"', content)
+
+
+    def test_overdue_label_is_separate_from_the_due_date(self):
+        self.assertIn('due.append(dueLabel," ",late);', APP_JS)
+        self.assertIn('invoice.is_overdue?", gecikmiş":""', APP_JS)
+        self.assertRegex(STYLES_CSS, r"\.overdue-date-cell small \{\s*display: block;")
+
+
+    def test_chart_grid_has_no_half_empty_row(self):
+        grid = INDEX_HTML[INDEX_HTML.index('class="dashboard-chart-grid"'):INDEX_HTML.index('class="dashboard-widget-grid"')]
+        panels = re.findall(r'<article class="(chart-panel[^"]*)"', grid)
+        self.assertEqual(panels, ["chart-panel chart-panel-wide", "chart-panel", "chart-panel"])
+
+
+    def test_pages_declare_the_favicon(self):
+        for page in ("index.html", "login.html"):
+            with self.subTest(page):
+                self.assertIn('<link rel="icon" href="/favicon.svg"', (ROOT / page).read_text(encoding="utf-8"))
+
+
+    def test_invoice_tables_become_cards_without_losing_table_roles(self):
+        self.assertIn('prepareCardTable($("invoice-rows").closest("table"));', APP_JS)
+        self.assertIn("table.append(tbody);prepareCardTable(table);", APP_JS)
+        helper = APP_JS[APP_JS.index("function prepareCardTable(table)"):]
+        helper = helper[:helper.index("\n}")]
+        for role in ("table", "rowgroup", "row", "columnheader", "cell"):
+            with self.subTest(role):
+                self.assertIn(f'"{role}"', helper)
+        self.assertIn(".card-table td::before", STYLES_CSS)
 
 
 if __name__ == "__main__":
