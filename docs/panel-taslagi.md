@@ -53,7 +53,7 @@ Veri olmayan dönemlerde örnek veri çizilmez; açıklayıcı boş durum göste
 
 - Gelir ekle: Gelir formunu açar.
 - Gider ekle: Gider formunu açar.
-- Fatura oluştur: Fatura formunu açar.
+- Fatura oluştur: Faturalar sayfasına (`#invoices`) gider; form oradaki **Yeni fatura** düğmesiyle açılır.
 - Faturayı aç: Fatura ayrıntısına gider; tahsilat kaydı oradan oluşturulur.
 - Raporları aç: Seçilen dönem rapor ekranına aktarılır; PDF/Excel indirme orada yapılır.
 
